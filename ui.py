@@ -1,6 +1,15 @@
-import tkinter as tk
-from tkinter import filedialog
+"""Tkinter interface for the Intentify intent-recognition app."""
 
+import csv
+import json
+import threading
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+import torch
+from torch import nn
+
+from model import IntentClassifier
 
 BG = "#eef3fa"
 NAV = "#0d1422"
@@ -13,6 +22,29 @@ SOFT_BLUE = "#eaf1ff"
 GREEN = "#1f8f45"
 RED = "#e1313d"
 
+MAX_LEN = 20
+EMBEDDING_DIM = 32
+VOCAB_SIZE = 112
+NUM_CLASSES = 3
+
+MODEL_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
+VOCAB_PATH = Path(__file__).parent / "model" / "vocab.json"
+
+INTENT_LABELS = {
+    "English": {
+        "book_flight": "Book a flight",
+        "cancel_order": "Cancel an order",
+        "check_weather": "Check the weather",
+        "out_of_scope": "Outside supported intents",
+    },
+    "Tiếng Việt": {
+        "book_flight": "Đặt chuyến bay",
+        "cancel_order": "Hủy đơn hàng",
+        "check_weather": "Hỏi thời tiết",
+        "out_of_scope": "Ngoài phạm vi hỗ trợ",
+    },
+}
+
 
 class IntentifyApp(tk.Tk):
     def __init__(self):
@@ -23,97 +55,105 @@ class IntentifyApp(tk.Tk):
         self.configure(bg=BG)
 
         self.active_tab = tk.StringVar(value="Analyze")
-        self.file_label = tk.StringVar(value="sentences.csv, 5 sentences")
-        self.record_label = tk.StringVar(value="0 sentences recorded")
-        self.single_sentence = tk.StringVar(
-            value="Book me a flight from Hanoi to Tokyo next Friday morning"
-        )
+        self.input_language = tk.StringVar(value="English")
+        self.output_language = tk.StringVar(value="English")
+        self.file_label = tk.StringVar(value="No file selected")
+        self.single_status = tk.StringVar(value="Ready")
+        self.batch_status = tk.StringVar(value="Ready")
+        self._batch_file_sentences = []
+        self._batch_results = []
+        self._history = []
+        self._busy = False
 
         self._build_nav()
         self.content = tk.Frame(self, bg=BG)
         self.content.pack(fill="both", expand=True)
         self.show_analyze()
 
-    def _build_nav(self):
-        nav = tk.Frame(self, bg=NAV, height=58)
-        nav.pack(fill="x")
-        nav.pack_propagate(False)
+        # Tải mô hình và từ điển
+        self._load_model()
 
-        brand = tk.Frame(nav, bg=NAV)
-        brand.pack(side="left", padx=64)
-        tk.Label(brand, text="■", fg=CYAN, bg=NAV, font=("Segoe UI", 12)).pack(
-            side="left", pady=14
-        )
-        tk.Label(
-            brand,
-            text="Intentify",
-            fg="white",
-            bg=NAV,
+    def _load_model(self):
+        """Tải mô hình và từ điển từ file đã lưu."""
+        try:
+            checkpoint = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+            self.vocab = checkpoint["vocab"]
+            self.intents = checkpoint["intents"]
+            self.intent2idx = checkpoint["intent2idx"]
+
+            self.model = IntentClassifier(
+                vocab_size=len(self.vocab),
+                num_classes=len(self.intents),
+                embedding_dim=EMBEDDING_DIM,
+                padding_idx=0,
+            )
+            self.model.load_state_dict(checkpoint["model_state_dict"])
+            self.model.eval()
+            print("✅ Đã tải mô hình PyTorch thành công.")
+        except Exception as e:
+            print(f"❌ Không thể tải mô hình: {e}")
+            self.model = None
+            self.vocab = None
+            self.intents = None
+            self.intent2idx = None
+
+    def _build_nav(self):
+        if hasattr(self, "nav"):
+            self._clear(self.nav)
+            nav = self.nav
+        else:
+            nav = tk.Frame(self, bg=NAV, height=58)
+            self.nav = nav
+            nav.pack(fill="x")
+            nav.pack_propagate(False)
+
+        brand = tk.Label(
+            nav, text="■  Intentify", fg="white", bg=NAV,
             font=("Segoe UI", 17, "bold"),
-        ).pack(side="left", padx=(8, 0), pady=14)
+        )
+        brand.pack(side="left", padx=36)
 
         tabs = tk.Frame(nav, bg=NAV)
-        tabs.pack(side="right", padx=88, fill="y")
+        tabs.pack(side="right", padx=36, fill="y")
         for name in ("Analyze", "Batch", "History", "Help"):
-            item = tk.Frame(tabs, bg=NAV, width=88)
-            item.pack(side="left", fill="y")
             label = tk.Label(
-                item,
+                tabs,
                 text=name,
                 fg="white" if name == self.active_tab.get() else "#aeb4c0",
                 bg=NAV,
-                font=("Segoe UI", 13, "bold" if name == self.active_tab.get() else "normal"),
+                font=("Segoe UI", 12, "bold" if name == self.active_tab.get() else "normal"),
                 cursor="hand2",
+                padx=14,
             )
-            label.pack(expand=True)
-            underline = tk.Frame(
-                item,
-                bg=CYAN if name == self.active_tab.get() else NAV,
-                height=3,
-            )
-            underline.pack(fill="x", side="bottom")
+            label.pack(side="left", fill="y")
             label.bind("<Button-1>", lambda _event, tab=name: self.switch_tab(tab))
 
     def switch_tab(self, tab):
+        if self._busy:
+            return
         self.active_tab.set(tab)
-        self._clear(self)
+        self._clear(self.content)
         self._build_nav()
-        self.content = tk.Frame(self, bg=BG)
-        self.content.pack(fill="both", expand=True)
         if tab == "Analyze":
             self.show_analyze()
         elif tab == "Batch":
             self.show_batch()
         elif tab == "History":
-            self.show_simple_page("History", "Saved checks will appear here.")
+            self.show_history()
         else:
-            self.show_simple_page("Help", "Upload, paste, or record English sentences to find intents.")
+            self.show_help()
 
-    def _clear(self, widget):
+    @staticmethod
+    def _clear(widget):
         for child in widget.winfo_children():
             child.destroy()
 
-    def card(self, parent):
-        frame = tk.Frame(parent, bg="white", highlightthickness=1, highlightbackground=BORDER)
-        return frame
+    @staticmethod
+    def _card(parent):
+        return tk.Frame(parent, bg="white", highlightthickness=1, highlightbackground=BORDER)
 
-    def section_header(self, parent, step, title):
-        tk.Label(
-            parent,
-            text=step,
-            bg="white",
-            fg=BLUE,
-            font=("Segoe UI", 11, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            parent,
-            text=title,
-            bg="white",
-            fg=TEXT,
-            font=("Segoe UI", 16, "bold"),
-        ).pack(anchor="w", pady=(8, 20))
-
-    def button(self, parent, text, command=None, primary=False, width=16):
+    @staticmethod
+    def _button(parent, text, command, primary=False, width=16):
         return tk.Button(
             parent,
             text=text,
@@ -128,356 +168,441 @@ class IntentifyApp(tk.Tk):
             bd=0 if primary else 1,
             highlightthickness=1,
             highlightbackground=BLUE,
-            font=("Segoe UI", 12, "bold" if primary else "normal"),
+            font=("Segoe UI", 11, "bold" if primary else "normal"),
             cursor="hand2",
         )
 
+    def _language_options(self, parent):
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill="x", pady=(14, 18))
+        tk.Label(row, text="Input language", bg=BG, fg=TEXT).pack(side="left")
+        ttk.Combobox(
+            row, textvariable=self.input_language, values=("English", "Tiếng Việt"),
+            state="readonly", width=14,
+        ).pack(side="left", padx=(8, 28))
+        tk.Label(row, text="Result language", bg=BG, fg=TEXT).pack(side="left")
+        ttk.Combobox(
+            row, textvariable=self.output_language, values=("English", "Tiếng Việt"),
+            state="readonly", width=14,
+        ).pack(side="left", padx=8)
+
     def show_analyze(self):
         page = tk.Frame(self.content, bg=BG)
-        page.pack(fill="both", expand=True, padx=84, pady=42)
+        page.pack(fill="both", expand=True, padx=54, pady=30)
 
         tk.Label(
-            page,
-            text="Find the intent of a sentence",
-            bg=BG,
-            fg=TEXT,
-            font=("Segoe UI", 26, "bold"),
+            page, text="Find the intent of a sentence", bg=BG, fg=TEXT,
+            font=("Segoe UI", 24, "bold"),
         ).pack(anchor="w")
         tk.Label(
             page,
-            text="Enter an English sentence by typing, uploading or speaking. The result shows what the\nperson wants and the key details in it.",
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 15),
-            justify="left",
-        ).pack(anchor="w", pady=(12, 26))
+            text="Enter a sentence and let the LLM identify what the person wants.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 12),
+        ).pack(anchor="w", pady=(6, 0))
+        self._language_options(page)
 
         columns = tk.Frame(page, bg=BG)
         columns.pack(fill="both", expand=True)
-        left = self.card(columns)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 24))
-        right = self.card(columns)
+        left = self._card(columns)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 18))
+        right = self._card(columns)
         right.pack(side="left", fill="both", expand=True)
 
-        self._build_analyze_input(left)
-        self._build_analyze_result(right)
+        input_body = tk.Frame(left, bg="white")
+        input_body.pack(fill="both", expand=True, padx=22, pady=22)
+        tk.Label(input_body, text="Add a sentence", bg="white", fg=TEXT,
+                 font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0, 14))
+        self.single_text = tk.Text(input_body, height=7, wrap="word", font=("Segoe UI", 12),
+                                   relief="solid", bd=1)
+        self.single_text.pack(fill="x")
+        self.single_text.insert("1.0", "Book me a flight from Hanoi to Tokyo next Friday morning")
 
-    def _build_analyze_input(self, parent):
-        body = tk.Frame(parent, bg="white")
-        body.pack(fill="both", expand=True, padx=24, pady=24)
-        self.section_header(body, "Step 1", "Add your sentence")
-
-        tk.Label(
-            body,
-            text="Type or paste text",
-            bg="white",
-            fg=TEXT,
-            font=("Segoe UI", 13, "bold"),
-        ).pack(anchor="w")
-        text = tk.Text(
-            body,
-            height=6,
-            wrap="word",
-            relief="solid",
-            bd=1,
-            highlightthickness=1,
-            highlightbackground="#9ba9c2",
-            fg=TEXT,
-            font=("Segoe UI", 13),
-        )
-        text.pack(fill="x", pady=(10, 18))
-        text.insert("1.0", self.single_sentence.get())
-
-        examples = tk.Frame(body, bg="white")
-        examples.pack(anchor="w", pady=(0, 24))
-        tk.Label(examples, text="Examples:", bg="white", fg=MUTED, font=("Segoe UI", 12)).pack(
-            side="left"
-        )
-        for sample in ("Cancel my order", "Weather in Da Nang"):
-            link = tk.Label(
-                examples,
-                text=sample,
-                bg="white",
-                fg="#1f56d8",
-                font=("Segoe UI", 12, "underline"),
-                cursor="hand2",
-            )
-            link.pack(side="left", padx=(18, 0))
-            link.bind("<Button-1>", lambda _event, value=sample: self._replace_text(text, value))
-
-        tk.Frame(body, bg=BORDER, height=1).pack(fill="x", pady=(0, 20))
-
-        actions = tk.Frame(body, bg="white")
-        actions.pack(anchor="w")
-        tk.Label(actions, text="Or use", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
-            side="left", padx=(0, 16)
-        )
-        self.button(actions, "Upload .txt file", self.choose_file, width=15).pack(side="left")
-        self.button(actions, "Record voice", self.fake_record, width=15).pack(
-            side="left", padx=(18, 0)
-        )
-        self.button(body, "Find the intent", primary=True, width=18).pack(anchor="w", pady=(22, 0))
-        tk.Label(body, text="Clear", bg="white", fg=MUTED, font=("Segoe UI", 12)).pack(
-            anchor="w", padx=(220, 0), pady=(0, 0)
+        file_row = tk.Frame(input_body, bg="white")
+        file_row.pack(anchor="w", pady=14)
+        self._button(file_row, "Load .txt/.csv", self.choose_single_file, width=14).pack(side="left")
+        tk.Label(file_row, textvariable=self.single_status, bg="white", fg=MUTED).pack(
+            side="left", padx=10
         )
 
-    def _build_analyze_result(self, parent):
-        body = tk.Frame(parent, bg="white")
-        body.pack(fill="both", expand=True, padx=24, pady=24)
-        self.section_header(body, "Step 2", "Result")
-
-        tk.Label(body, text="Sentence", bg="white", fg=MUTED, font=("Segoe UI", 12)).pack(anchor="w")
-        tk.Label(
-            body,
-            text=self.single_sentence.get(),
-            bg="white",
-            fg=TEXT,
-            font=("Segoe UI", 13),
-            wraplength=460,
-            justify="left",
-        ).pack(anchor="w", pady=(6, 20))
-        tk.Frame(body, bg=BORDER, height=1).pack(fill="x", pady=(0, 22))
-
-        result = tk.Frame(body, bg=SOFT_BLUE, highlightthickness=1, highlightbackground="#b9cdfc")
-        result.pack(fill="x", pady=(0, 24))
-        tk.Label(
-            result,
-            text="This sentence is asking to",
-            bg=SOFT_BLUE,
-            fg=MUTED,
-            font=("Segoe UI", 12),
-        ).pack(anchor="w", padx=18, pady=(18, 8))
-        tk.Label(
-            result,
-            text="Book a flight",
-            bg=SOFT_BLUE,
-            fg=TEXT,
-            font=("Segoe UI", 24, "bold"),
-        ).pack(anchor="w", padx=18)
-        tk.Label(
-            result,
-            text="book_flight",
-            bg=SOFT_BLUE,
-            fg=MUTED,
-            font=("Consolas", 12),
-        ).pack(anchor="w", padx=18, pady=(6, 18))
-
-        sure = tk.Frame(body, bg="white")
-        sure.pack(fill="x", pady=(0, 24))
-        tk.Label(sure, text="●", bg="white", fg=GREEN, font=("Segoe UI", 13)).pack(side="left")
-        tk.Label(sure, text="Very sure", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
-            side="left", padx=(8, 20)
+        buttons = tk.Frame(input_body, bg="white")
+        buttons.pack(anchor="w", pady=(8, 0))
+        self.single_button = self._button(
+            buttons, "Find the intent", self._on_find_intent, primary=True, width=17
         )
-        bar = tk.Frame(sure, bg="#d7dfec", height=4)
-        bar.pack(side="left", fill="x", expand=True)
-        tk.Frame(bar, bg=GREEN, height=4, width=280).pack(side="left")
-        tk.Label(sure, text="94%", bg="white", fg=TEXT, font=("Segoe UI", 13)).pack(
-            side="left", padx=(14, 0)
-        )
+        self.single_button.pack(side="left")
+        self._button(buttons, "Clear", self._clear_single, width=10).pack(side="left", padx=10)
 
-        tk.Label(body, text="Key details", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
-            anchor="w"
-        )
-        for key, value in (("From", "Hanoi"), ("To", "Tokyo"), ("Date", "Next Friday"), ("Time", "Morning")):
-            self.detail_row(body, key, value)
-        tk.Label(
-            body,
-            text="Other possibilities: Check flight status 4%, Other 2%",
-            bg="white",
-            fg=MUTED,
-            font=("Segoe UI", 12),
-        ).pack(anchor="w", pady=(22, 0))
+        result_body = tk.Frame(right, bg="white")
+        result_body.pack(fill="both", expand=True, padx=22, pady=22)
+        tk.Label(result_body, text="Result", bg="white", fg=TEXT,
+                 font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0, 14))
+        self.result_sentence = tk.Label(result_body, text="Your sentence will appear here.",
+                                        bg="white", fg=MUTED, wraplength=440, justify="left")
+        self.result_sentence.pack(anchor="w", pady=(0, 16))
+        self.result_intent = tk.Label(result_body, text="—", bg=SOFT_BLUE, fg=TEXT,
+                                      font=("Segoe UI", 21, "bold"), anchor="w", padx=14, pady=12)
+        self.result_intent.pack(fill="x")
+        self.result_label = tk.Label(result_body, text="", bg="white", fg=MUTED,
+                                     font=("Consolas", 11))
+        self.result_label.pack(anchor="w", pady=(8, 14))
+        self.result_confidence = tk.Label(result_body, text="Estimated confidence: —",
+                                          bg="white", fg=TEXT, font=("Segoe UI", 11, "bold"))
+        self.result_confidence.pack(anchor="w", pady=(0, 12))
+        tk.Label(result_body, text="Explanation", bg="white", fg=TEXT,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        self.result_reasoning = tk.Label(result_body, text="", bg="white", fg=MUTED,
+                                         wraplength=440, justify="left")
+        self.result_reasoning.pack(anchor="w", pady=(6, 12))
+        self.result_source = tk.Label(result_body, text="", bg="white", fg=MUTED)
+        self.result_source.pack(anchor="w")
 
-    def detail_row(self, parent, key, value):
-        row = tk.Frame(parent, bg="white")
-        row.pack(fill="x", pady=(10, 0))
-        tk.Frame(row, bg=BORDER, height=1).pack(fill="x", pady=(0, 10))
-        tk.Label(row, text=key, bg="white", fg=MUTED, font=("Segoe UI", 13)).pack(side="left")
-        tk.Label(row, text=value, bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
-            side="right"
+    def _clear_single(self):
+        self.single_text.delete("1.0", "end")
+        self.single_status.set("Ready")
+
+    def choose_single_file(self):
+        path = filedialog.askopenfilename(
+            title="Choose a sentence file",
+            filetypes=(("Text or CSV", "*.txt *.csv"), ("All files", "*.*")),
         )
+        if not path:
+            return
+        try:
+            sentences = self._read_sentences(path)
+        except (OSError, UnicodeError, csv.Error, ValueError) as exc:
+            messagebox.showerror("Could not read file", str(exc))
+            return
+        if not sentences:
+            messagebox.showwarning("Empty file", "No non-empty sentences were found.")
+            return
+        self.single_text.delete("1.0", "end")
+        self.single_text.insert("1.0", sentences[0])
+        extra = f" (first of {len(sentences)}; use Batch for multiple sentences)" if len(sentences) > 1 else ""
+        self.single_status.set(Path(path).name + extra)
+
+    def _on_find_intent(self):
+        sentence = self.single_text.get("1.0", "end").strip()
+        if not sentence:
+            messagebox.showwarning("Missing sentence", "Enter a sentence first.")
+            return
+
+        if self.model is None or self.vocab is None:
+            messagebox.showerror("Model not loaded", "Cannot load the model. Please check model files.")
+            return
+
+        self._busy = True
+        self.single_button.config(state="disabled")
+        self.single_status.set("Analyzing with model…")
+
+        def work():
+            try:
+                token_ids = self.encode_sentence(sentence, self.vocab, MAX_LEN)
+                input_tensor = torch.tensor([token_ids], dtype=torch.long)
+                with torch.no_grad():
+                    scores = self.model(input_tensor)
+                pred = scores.argmax(dim=1).item()
+                intent_name = self.intents[pred]
+                confidence = torch.softmax(scores, dim=1)[0, pred].item()
+                scores_list = scores[0].tolist()
+                result = {"intent": intent_name, "confidence": confidence, "scores": scores_list}
+                self.after(0, lambda r=result: self._show_single_result(sentence, r))
+            except Exception as exc:
+                self.after(0, lambda error=exc: self._show_single_error(error))
+
+        threading.Thread(target=work, daemon=True).start()
+
+        self.single_button.config(state="normal")
+
+    def encode_sentence(self, sentence: str, vocab: dict, max_len: int) -> list:
+        """
+        Mã hóa câu thành danh sách mã token (id).
+        Tương tự encode_sentence() trong train.py.
+        """
+        tokens = sentence.lower().replace("\n", "").split()[:max_len]
+        ids = []
+        for token in tokens:
+            ids.append(vocab.get(token, vocab.get("<UNK>", 1)))
+        while len(ids) < max_len:
+            ids.append(0)
+        return ids
+
+    def _show_single_result(self, sentence, result):
+        """
+        Hiển thị kết quả dự đoán lên giao diện.
+        """
+        self._busy = False
+        self._history.insert(0, {
+            "sentence": sentence,
+            "intent": result["intent"],
+            "confidence": result["confidence"],
+            "scores": result["scores"],
+        })
+
+        if self.active_tab.get() != "Analyze":
+            return
+
+        language = self.output_language.get()
+        labels = INTENT_LABELS[language]
+        self.result_sentence.config(text=sentence)
+        self.result_intent.config(text=labels[result["intent"]])
+        self.result_label.config(text=result["intent"])
+        self.result_confidence.config(text=f"Estimated confidence: {result['confidence']:.0%}")
+        self.result_reasoning.config(text="Model prediction based on PyTorch (local)")
+        self.result_source.config(text="Source: Local model (IntentClassifier)")
+        self.single_status.set("Done")
+        self.single_button.config(state="normal")
+
+    def _show_single_error(self, error):
+        self._busy = False
+        if self.active_tab.get() != "Analyze":
+            return
+        self.single_button.config(state="normal")
+        self.single_status.set("Could not analyze")
+        messagebox.showerror("Intent analysis failed", self._friendly_error(error))
+
+    @staticmethod
+    def _friendly_error(error):
+        return str(error)
+
+    @staticmethod
+    def _read_sentences(path):
+        file_path = Path(path)
+        if file_path.suffix.lower() == ".txt":
+            with file_path.open("r", encoding="utf-8-sig") as file:
+                return [line.strip() for line in file if line.strip()]
+
+        with file_path.open("r", encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.reader(file))
+        if not rows:
+            return []
+
+        header = [cell.strip().lower() for cell in rows[0]]
+        if "sentence" in header:
+            sentence_index = header.index("sentence")
+            rows = rows[1:]
+        else:
+            sentence_index = 0
+
+        sentences = []
+        for row in rows:
+            if len(row) > sentence_index and row[sentence_index].strip():
+                sentences.append(row[sentence_index].strip())
+        return sentences
 
     def show_batch(self):
         page = tk.Frame(self.content, bg=BG)
-        page.pack(fill="both", expand=True, padx=64, pady=34)
+        page.pack(fill="both", expand=True, padx=44, pady=24)
+        tk.Label(page, text="Analyze multiple sentences", bg=BG, fg=TEXT,
+                 font=("Segoe UI", 22, "bold")).pack(anchor="w")
+        self._language_options(page)
 
-        tk.Label(
-            page,
-            text="Check many sentences at once",
-            bg=BG,
-            fg=TEXT,
-            font=("Segoe UI", 22, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            page,
-            text="Upload a file or paste a list of English sentences. Each one gets an intent, and unclear\nones are flagged for you to review.",
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 12),
-            justify="left",
-        ).pack(anchor="w", pady=(10, 22))
-
-        add_card = self.card(page)
-        add_card.pack(fill="x", pady=(0, 20))
-        self._build_batch_input(add_card)
-
-        result_card = self.card(page)
-        result_card.pack(fill="both", expand=True)
-        self._build_batch_results(result_card)
-
-    def _build_batch_input(self, parent):
-        body = tk.Frame(parent, bg="white")
-        body.pack(fill="x", padx=22, pady=20)
-        self.section_header(body, "Step 1", "Add your sentences")
-
-        row = tk.Frame(body, bg="white")
-        row.pack(fill="x")
-
-        upload = tk.Frame(row, bg="#f5f8ff", highlightthickness=1, highlightbackground=BLUE)
-        upload.pack(side="left", fill="both", expand=True)
-        tk.Label(
-            upload,
-            text="Upload a CSV or .txt file",
-            bg="#f5f8ff",
-            fg=TEXT,
-            font=("Segoe UI", 12, "bold"),
-        ).pack(anchor="w", padx=18, pady=(20, 8))
-        tk.Label(
-            upload,
-            text="One sentence per row or line",
-            bg="#f5f8ff",
-            fg=MUTED,
-            font=("Segoe UI", 11),
-        ).pack(anchor="w", padx=18)
-        self.button(upload, "Choose file", self.choose_file, width=12).pack(anchor="w", padx=18, pady=14)
-        tk.Label(
-            upload,
-            textvariable=self.file_label,
-            bg="#f5f8ff",
-            fg=TEXT,
-            font=("Segoe UI", 10),
-        ).pack(anchor="w", padx=18, pady=(0, 18))
-
-        paste = tk.Frame(row, bg="white")
-        paste.pack(side="left", fill="both", expand=True, padx=18)
-        tk.Label(paste, text="Or paste sentences", bg="white", fg=TEXT, font=("Segoe UI", 12, "bold")).pack(
-            anchor="w"
-        )
-        tk.Text(paste, height=6, relief="solid", bd=1, font=("Segoe UI", 11)).pack(
-            fill="both", expand=True, pady=(8, 0)
-        )
-
-        voice = tk.Frame(row, bg="white", highlightthickness=1, highlightbackground=BORDER)
-        voice.pack(side="left", fill="both", expand=True)
-        tk.Label(
-            voice,
-            text="Or record your voice",
-            bg="white",
-            fg=TEXT,
-            font=("Segoe UI", 12, "bold"),
-        ).pack(anchor="w", padx=18, pady=(20, 8))
-        tk.Label(
-            voice,
-            text="Say one sentence at a time and pause between\nthem",
-            bg="white",
-            fg=MUTED,
-            font=("Segoe UI", 10),
-            justify="left",
-        ).pack(anchor="w", padx=18)
-        self.button(voice, "Record voice", self.fake_record, width=13).pack(anchor="w", padx=18, pady=12)
-        tk.Label(voice, textvariable=self.record_label, bg="white", fg=MUTED, font=("Segoe UI", 10)).pack(
-            anchor="w", padx=18
-        )
-
+        inputs = self._card(page)
+        inputs.pack(fill="x", pady=(0, 14))
+        body = tk.Frame(inputs, bg="white")
+        body.pack(fill="x", padx=18, pady=16)
+        tk.Label(body, text="Upload a .txt/.csv file or paste one sentence per line.",
+                 bg="white", fg=MUTED).pack(anchor="w")
         actions = tk.Frame(body, bg="white")
-        actions.pack(anchor="w", pady=(18, 0))
-        self.button(actions, "Find the intents", primary=True, width=18).pack(side="left")
-        tk.Label(actions, text="Clear", bg="white", fg=MUTED, font=("Segoe UI", 11)).pack(
-            side="left", padx=28
+        actions.pack(fill="x", pady=10)
+        self._button(actions, "Choose file", self.choose_batch_file, width=13).pack(side="left")
+        tk.Label(actions, textvariable=self.file_label, bg="white", fg=MUTED).pack(
+            side="left", padx=10
         )
+        self.batch_text = tk.Text(body, height=4, wrap="word", font=("Segoe UI", 11), relief="solid", bd=1)
+        self.batch_text.pack(fill="x", pady=(2, 10))
+        self.batch_button = self._button(body, "Find the intents", self._on_find_batch,
+                                         primary=True, width=17)
+        self.batch_button.pack(side="left")
+        self._button(body, "Clear", self._clear_batch, width=10).pack(side="left", padx=10)
+        tk.Label(body, textvariable=self.batch_status, bg="white", fg=MUTED).pack(side="left")
 
-    def _build_batch_results(self, parent):
-        body = tk.Frame(parent, bg="white")
-        body.pack(fill="both", expand=True, padx=22, pady=20)
+        results = self._card(page)
+        results.pack(fill="both", expand=True)
+        result_body = tk.Frame(results, bg="white")
+        result_body.pack(fill="both", expand=True, padx=18, pady=14)
+        heading = tk.Frame(result_body, bg="white")
+        heading.pack(fill="x")
+        tk.Label(heading, text="Results", bg="white", fg=TEXT,
+                 font=("Segoe UI", 16, "bold")).pack(side="left")
+        self._button(heading, "Download CSV", self._download_results, width=14).pack(side="right")
+        self.batch_summary = tk.Label(result_body, text="No sentences analyzed yet.",
+                                      bg="white", fg=MUTED)
+        self.batch_summary.pack(anchor="w", pady=(10, 8))
 
-        head = tk.Frame(body, bg="white")
-        head.pack(fill="x")
-        title = tk.Frame(head, bg="white")
-        title.pack(side="left")
-        self.section_header(title, "Step 2", "Results")
-        self.button(head, "Download results", width=16).pack(side="right")
+        table_frame = tk.Frame(result_body, bg="white")
+        table_frame.pack(fill="both", expand=True)
+        columns = ("sentence", "intent", "confidence")
+        self.batch_tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=8)
+        self.batch_tree.heading("sentence", text="Sentence")
+        self.batch_tree.heading("intent", text="Intent")
+        self.batch_tree.heading("confidence", text="Confidence")
+        self.batch_tree.column("sentence", width=540, anchor="w")
+        self.batch_tree.column("intent", width=210, anchor="w")
+        self.batch_tree.column("confidence", width=110, anchor="center")
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.batch_tree.yview)
+        self.batch_tree.configure(yscrollcommand=scroll.set)
+        self.batch_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
 
-        stats = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground=BORDER)
-        stats.pack(fill="x")
-        for number, label, color in (("5", "Sentences checked", TEXT), ("4", "Confident results", GREEN), ("1", "Need your review", RED)):
-            cell = tk.Frame(stats, bg="white")
-            cell.pack(side="left", fill="x", expand=True, padx=18, pady=14)
-            tk.Label(cell, text=number, bg="white", fg=color, font=("Segoe UI", 22, "bold")).pack(anchor="w")
-            tk.Label(cell, text=label, bg="white", fg=color if color != TEXT else MUTED, font=("Segoe UI", 10)).pack(anchor="w")
-
-        filters = tk.Frame(body, bg="white")
-        filters.pack(anchor="w", pady=16)
-        for text, selected in (("All (5)", True), ("Needs review (1)", False), ("Book a flight (1)", False), ("Cancel an order (1)", False)):
-            self.button(filters, text, primary=selected, width=16).pack(side="left", padx=(0, 8))
-
-        table = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground=BORDER)
-        table.pack(fill="both", expand=True)
-        self.table_row(table, ("Sentence", "What it asks for", "How sure"), header=True)
-        rows = [
-            ("Book me a flight from Hanoi to Tokyo", "Book a flight\nbook_flight", "●  Very sure  94%", "white", GREEN),
-            ("Cancel my order from yesterday", "Cancel an order\ncancel_order", "●  Very sure  91%", "white", GREEN),
-            ("What is the weather in Da Nang", "Check the weather\ncheck_weather", "●  Fairly sure  89%", "white", BLUE),
-            ("I need to change my hotel and my seat\nMay contain more than one request", "Something else\nother", "●  Needs review  46%", "#fff0f0", RED),
-            ("Thanks, that is all", "Something else\nother", "●  Fairly sure  78%", "white", BLUE),
-        ]
-        for row in rows:
-            self.table_row(table, row[:3], bg=row[3], status_color=row[4])
-
-    def table_row(self, parent, values, header=False, bg="white", status_color=TEXT):
-        row = tk.Frame(parent, bg="#eef2f8" if header else bg)
-        row.pack(fill="x")
-        widths = (44, 28, 22)
-        for index, value in enumerate(values):
-            color = MUTED if header else (status_color if index == 2 else TEXT)
-            font = ("Segoe UI", 10, "bold") if header else ("Segoe UI", 11, "bold" if index == 1 else "normal")
-            cell = tk.Label(
-                row,
-                text=value,
-                bg="#eef2f8" if header else bg,
-                fg=color,
-                font=font,
-                justify="left",
-                anchor="w",
-                width=widths[index],
-            )
-            cell.pack(side="left", fill="x", expand=True, padx=16, pady=12)
-
-    def show_simple_page(self, title, message):
-        page = tk.Frame(self.content, bg=BG)
-        page.pack(fill="both", expand=True, padx=84, pady=42)
-        card = self.card(page)
-        card.pack(fill="x")
-        tk.Label(card, text=title, bg="white", fg=TEXT, font=("Segoe UI", 24, "bold")).pack(
-            anchor="w", padx=26, pady=(26, 10)
-        )
-        tk.Label(card, text=message, bg="white", fg=MUTED, font=("Segoe UI", 13)).pack(
-            anchor="w", padx=26, pady=(0, 26)
-        )
-
-    def choose_file(self):
+    def choose_batch_file(self):
         path = filedialog.askopenfilename(
-            title="Choose sentences file",
+            title="Choose sentence file",
             filetypes=(("Text or CSV", "*.txt *.csv"), ("All files", "*.*")),
         )
-        if path:
-            self.file_label.set(path.split("/")[-1])
+        if not path:
+            return
+        try:
+            sentences = self._read_sentences(path)
+        except (OSError, UnicodeError, csv.Error, ValueError) as exc:
+            messagebox.showerror("Could not read file", str(exc))
+            return
+        self._batch_file_sentences = sentences
+        self.file_label.set(f"{Path(path).name} ({len(sentences)} sentences)")
 
-    def fake_record(self):
-        self.record_label.set("Voice recording UI is ready")
+    def _clear_batch(self):
+        self.batch_text.delete("1.0", "end")
+        self._batch_file_sentences = []
+        self.file_label.set("No file selected")
+        self.batch_status.set("Ready")
 
-    def _replace_text(self, widget, value):
-        widget.delete("1.0", "end")
-        widget.insert("1.0", value)
+    def _on_find_batch(self):
+        pasted = [line.strip() for line in self.batch_text.get("1.0", "end").splitlines() if line.strip()]
+        sentences = pasted or list(self._batch_file_sentences)
+        if not sentences:
+            messagebox.showwarning("No sentences", "Paste sentences or choose a file first.")
+            return
+
+        if self.model is None or self.vocab is None:
+            messagebox.showerror("Model not loaded", "Cannot load the model. Please check model files.")
+            return
+
+        self._busy = True
+        self.batch_button.config(state="disabled")
+        self.batch_status.set(f"Analyzing {len(sentences)} sentence(s)…")
+        self._batch_results = []
+        for item in self.batch_tree.get_children():
+            self.batch_tree.delete(item)
+
+        def work():
+            try:
+                results = []
+                for index, sentence in enumerate(sentences, start=1):
+                    token_ids = self.encode_sentence(sentence, self.vocab, MAX_LEN)
+                    input_tensor = torch.tensor([token_ids], dtype=torch.long)
+                    with torch.no_grad():
+                        scores = self.model(input_tensor)
+                    pred = scores.argmax(dim=1).item()
+                    intent_name = self.intents[pred]
+                    confidence = torch.softmax(scores, dim=1)[0, pred].item()
+                    scores_list = scores[0].tolist()
+                    results.append({
+                        "sentence": sentence,
+                        "intent": intent_name,
+                        "confidence": confidence,
+                        "scores": scores_list,
+                    })
+                    self.after(0, lambda i=index, n=len(sentences): self.batch_status.set(
+                        f"Analyzed {i} of {n} sentence(s)…"
+                    ))
+                self.after(0, lambda data=results: self._show_batch_results(data))
+            except Exception as exc:
+                self.after(0, lambda error=exc: self._show_batch_error(error))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_batch_results(self, results):
+        self._busy = False
+        self._batch_results = results
+        self._history[0:0] = results
+        if self.active_tab.get() != "Batch":
+            return
+        labels = INTENT_LABELS[self.output_language.get()]
+        needs_review = sum(
+            row["intent"] == "out_of_scope" or row["confidence"] < 0.6 for row in results
+        )
+        self.batch_summary.config(
+            text=f"{len(results)} checked  •  {len(results) - needs_review} confident  •  {needs_review} need review"
+        )
+        for row in results:
+            self.batch_tree.insert(
+                "", "end",
+                values=(row["sentence"], labels[row["intent"]], f"{row['confidence']:.0%}"),
+            )
+        self.batch_status.set("Done")
+        self.batch_button.config(state="normal")
+
+    def _show_batch_error(self, error):
+        self._busy = False
+        if self.active_tab.get() != "Batch":
+            return
+        self.batch_button.config(state="normal")
+        self.batch_status.set("Could not finish batch")
+        messagebox.showerror("Batch analysis failed", self._friendly_error(error))
+
+    def _download_results(self):
+        if not self._batch_results:
+            messagebox.showinfo("No results", "Analyze a batch before downloading results.")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Save results",
+            defaultextension=".csv",
+            filetypes=(("CSV file", "*.csv"),),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8-sig", newline="") as file:
+                writer = csv.DictWriter(
+                    file, fieldnames=("sentence", "intent", "confidence", "reasoning")
+                )
+                writer.writeheader()
+                writer.writerows(self._batch_results)
+        except OSError as exc:
+            messagebox.showerror("Could not save results", str(exc))
+            return
+        messagebox.showinfo("Saved", f"Results saved to:\n{path}")
+
+    def show_history(self):
+        page = tk.Frame(self.content, bg=BG)
+        page.pack(fill="both", expand=True, padx=54, pady=36)
+        tk.Label(page, text="History", bg=BG, fg=TEXT,
+                 font=("Segoe UI", 24, "bold")).pack(anchor="w", pady=(0, 18))
+        if not self._history:
+            tk.Label(page, text="Results from this session will appear here.",
+                     bg=BG, fg=MUTED).pack(anchor="w")
+            return
+        for row in self._history:
+            card = self._card(page)
+            card.pack(fill="x", pady=(0, 10))
+            label = INTENT_LABELS[self.output_language.get()][row["intent"]]
+            tk.Label(card, text=row["sentence"], bg="white", fg=TEXT,
+                     wraplength=950, justify="left").pack(anchor="w", padx=18, pady=(12, 4))
+            tk.Label(card, text=f"{label} ({row['confidence']:.0%}) — {row['reasoning']}",
+                     bg="white", fg=MUTED, wraplength=950, justify="left").pack(
+                         anchor="w", padx=18, pady=(0, 12)
+                     )
+
+    def show_help(self):
+        page = tk.Frame(self.content, bg=BG)
+        page.pack(fill="both", expand=True, padx=54, pady=36)
+        card = self._card(page)
+        card.pack(fill="x")
+        tk.Label(card, text="Help", bg="white", fg=TEXT,
+                 font=("Segoe UI", 24, "bold")).pack(anchor="w", padx=24, pady=(22, 12))
+        help_text = (
+            "The app sends sentences to the OpenAI API for intent classification.\n\n"
+            "Supported intents:\n"
+            "• book_flight — booking a flight\n"
+            "• cancel_order — cancelling an order\n"
+            "• check_weather — asking about weather\n"
+            "• out_of_scope — none of the supported intents clearly applies\n\n"
+            "The confidence is an estimate from the language model, not a calibrated probability. "
+            "Batch analysis makes one API request per sentence."
+        )
+        tk.Label(card, text=help_text, bg="white", fg=MUTED,
+                 font=("Segoe UI", 12), justify="left", wraplength=940).pack(
+                     anchor="w", padx=24, pady=(0, 24)
+                 )
 
 
 if __name__ == "__main__":
