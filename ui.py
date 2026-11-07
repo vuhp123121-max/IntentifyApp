@@ -33,16 +33,35 @@ VOCAB_PATH = Path(__file__).parent / "model" / "vocab.json"
 INTENT_LABELS = {
     "English": {
         "book_flight": "Book a flight",
+        "book_hotel": "Book a hotel",
         "cancel_order": "Cancel an order",
         "check_weather": "Check the weather",
+        "get_directions": "Get directions",
+        "rent_car": "Rent a car",
+        "travel_alert": "Travel alert",
         "out_of_scope": "Outside supported intents",
     },
     "Tiếng Việt": {
         "book_flight": "Đặt chuyến bay",
+        "book_hotel": "Đặt phòng khách sạn",
         "cancel_order": "Hủy đơn hàng",
         "check_weather": "Hỏi thời tiết",
+        "get_directions": "Hướng đường",
+        "rent_car": "Thuê xe",
+        "travel_alert": "Cảnh báo du lịch",
         "out_of_scope": "Ngoài phạm vi hỗ trợ",
     },
+}
+
+# Vietnamese names for display
+INTENT_VIETNAMESE = {
+    "book_flight": "Đặt chuyến bay",
+    "book_hotel": "Đặt phòng khách sạn",
+    "cancel_order": "Hủy đơn hàng",
+    "check_weather": "Hỏi thời tiết",
+    "get_directions": "Hướng đường",
+    "rent_car": "Thuê xe",
+    "travel_alert": "Cảnh báo du lịch",
 }
 
 
@@ -196,7 +215,7 @@ class IntentifyApp(tk.Tk):
         ).pack(anchor="w")
         tk.Label(
             page,
-            text="Enter a sentence and let the LLM identify what the person wants.",
+            text="Enter a sentence and let the AI model identify what the person wants.",
             bg=BG, fg=MUTED, font=("Segoe UI", 12),
         ).pack(anchor="w", pady=(6, 0))
         self._language_options(page)
@@ -289,7 +308,6 @@ class IntentifyApp(tk.Tk):
         if self.model is None or self.vocab is None:
             messagebox.showerror("Model not loaded", "Cannot load the model. Please check model files.")
             return
-
         self._busy = True
         self.single_button.config(state="disabled")
         self.single_status.set("Analyzing with model…")
@@ -326,6 +344,38 @@ class IntentifyApp(tk.Tk):
             ids.append(0)
         return ids
 
+    def predict_intent(self, sentence: str) -> dict:
+        """
+        Dự đoán intent của một câu bằng mô hình PyTorch.
+        Trả về: {"intent": str, "confidence": float, "scores": list}
+        """
+        if self.model is None or self.vocab is None:
+            return {"intent": "error", "confidence": 0.0, "scores": [],
+                    "error": "Model not loaded"}
+
+        try:
+            token_ids = self.encode_sentence(sentence, self.vocab, MAX_LEN)
+            input_tensor = torch.tensor([token_ids], dtype=torch.long)
+            with torch.no_grad():
+                scores = self.model(input_tensor)
+            pred = scores.argmax(dim=1).item()
+            intent_name = self.intents[pred]
+            confidence = torch.softmax(scores, dim=1)[0, pred].item()
+            scores_list = scores[0].tolist()
+            return {"intent": intent_name, "confidence": confidence, "scores": scores_list}
+        except Exception as e:
+            return {"intent": "error", "confidence": 0.0, "scores": [],
+                    "error": str(e)}
+
+    def _show_single_result(self, sentence, result):
+        tokens = sentence.lower().replace("\n", "").split()[:max_len]
+        ids = []
+        for token in tokens:
+            ids.append(vocab.get(token, vocab.get("<UNK>", 1)))
+        while len(ids) < max_len:
+            ids.append(0)
+        return ids
+
     def _show_single_result(self, sentence, result):
         """
         Hiển thị kết quả dự đoán lên giao diện.
@@ -342,12 +392,16 @@ class IntentifyApp(tk.Tk):
             return
 
         language = self.output_language.get()
-        labels = INTENT_LABELS[language]
+        if language == "Tiếng Việt":
+            display = INTENT_VIETNAMESE.get(result["intent"], result["intent"])
+        else:
+            display = INTENT_LABELS[language].get(result["intent"], result["intent"])
+
         self.result_sentence.config(text=sentence)
-        self.result_intent.config(text=labels[result["intent"]])
+        self.result_intent.config(text=display)
         self.result_label.config(text=result["intent"])
         self.result_confidence.config(text=f"Estimated confidence: {result['confidence']:.0%}")
-        self.result_reasoning.config(text="Model prediction based on PyTorch (local)")
+        self.result_reasoning.config(text="Prediction from PyTorch model (local, fast)")
         self.result_source.config(text="Source: Local model (IntentClassifier)")
         self.single_status.set("Done")
         self.single_button.config(state="normal")
@@ -574,10 +628,14 @@ class IntentifyApp(tk.Tk):
         for row in self._history:
             card = self._card(page)
             card.pack(fill="x", pady=(0, 10))
-            label = INTENT_LABELS[self.output_language.get()][row["intent"]]
+            language = self.output_language.get()
+            if language == "Tiếng Việt":
+                display = INTENT_VIETNAMESE.get(row["intent"], row["intent"])
+            else:
+                display = row["intent"]
             tk.Label(card, text=row["sentence"], bg="white", fg=TEXT,
                      wraplength=950, justify="left").pack(anchor="w", padx=18, pady=(12, 4))
-            tk.Label(card, text=f"{label} ({row['confidence']:.0%}) — {row['reasoning']}",
+            tk.Label(card, text=f"{display} ({row['confidence']:.0%})",
                      bg="white", fg=MUTED, wraplength=950, justify="left").pack(
                          anchor="w", padx=18, pady=(0, 12)
                      )
@@ -590,14 +648,24 @@ class IntentifyApp(tk.Tk):
         tk.Label(card, text="Help", bg="white", fg=TEXT,
                  font=("Segoe UI", 24, "bold")).pack(anchor="w", padx=24, pady=(22, 12))
         help_text = (
-            "The app sends sentences to the OpenAI API for intent classification.\n\n"
+            "This app uses a local PyTorch AI model to identify the intent "
+            "of a sentence you type.\n\n"
             "Supported intents:\n"
             "• book_flight — booking a flight\n"
+            "• book_hotel — booking a hotel\n"
             "• cancel_order — cancelling an order\n"
             "• check_weather — asking about weather\n"
-            "• out_of_scope — none of the supported intents clearly applies\n\n"
-            "The confidence is an estimate from the language model, not a calibrated probability. "
-            "Batch analysis makes one API request per sentence."
+            "• get_directions — asking for directions\n"
+            "• rent_car — renting a car\n"
+            "• travel_alert — reporting a travel issue\n\n"
+            "How it works:\n"
+            "• Type a sentence in the Analyze tab\n"
+            "• Choose English or Tiếng Việt for the result language\n"
+            "• The AI predicts the intent and gives a confidence score (0-100%)\n"
+            "• Use Batch to analyze multiple sentences at once\n"
+            "• View results in History\n"
+            "• Download batch results as a CSV file\n\n"
+            "Note: No internet required. All processing is done locally on your computer."
         )
         tk.Label(card, text=help_text, bg="white", fg=MUTED,
                  font=("Segoe UI", 12), justify="left", wraplength=940).pack(

@@ -1,0 +1,94 @@
+============================================================
+  INTENTIFY - TRAINING ALL PIPELINE
+  Huấn luyện + Test + UI
+  Bắt đầu!
+============================================================
+
+============================================================
+▶ BƯỚC: TRAIN_MODEL
+   Huấn luyện mô hình 7 intents (5250 câu) - Epoch 1/20 ... Epoch 20/20 ...
+   Lệnh: D:\Kỹ Thuật Học Sâu\My project\MyDeepLearningProject\.venv311\Scripts\python.exe train_enhanced.py
+------------------------------------------------------------
+Đang đọc dữ liệu...
+  Tìm thấy 5250 câu
+Đang xây dựng từ điển...
+  Vocabulary size: 654
+  Intents: ['book_flight', 'book_hotel', 'cancel_order', 'check_weather', 'get_directions', 'rent_car', 'travel_alert']
+Chia train/val...
+  Train: 4200, Validation: 1050
+Khởi tạo mô hình...
+
+Bắt đầu huấn luyện 20 epochs...
+Epoch    Train Loss   Val Loss     Val Acc    Status
+-------------------------------------------------------
+1        1.7912       1.6783       58.86%     ✓
+2        1.5429       1.4435       67.43%     ✓
+3        1.3079       1.2179       70.38%     ✓
+4        1.0886       1.0148       74.67%     ✓
+5        0.8995       0.8402       79.71%     ✓
+6        0.7362       0.6940       84.57%     ✓
+7        0.6054       0.5732       88.48%     ✓
+8        0.4926       0.4739       92.19%     ✓
+9        0.4050       0.3933       94.29%     ✓
+10       0.3371       0.3282       95.62%     ✓
+11       0.2779       0.2753       96.86%     ✓
+12       0.2326       0.2336       97.43%     ✓
+13       0.1958       0.1995       97.52%     ✓
+14       0.1671       0.1720       97.81%     ✓
+15       0.1436       0.1494       98.10%     ✓
+16       0.1241       0.1305       98.29%     ✓
+17       0.1083       0.1147       98.48%     ✓
+18       0.0947       0.1013       98.76%     ✓
+19       0.0834       0.0902       99.14%     ✓
+20       0.0738       0.0805       99.24%     ✓
+
+Best validation accuracy: 99.24%
+Đã lưu mô hình: D:\Kỹ Thuật Học Sâu\My project\MyDeepLearningProject\model\intent_classifier_travel_enhanced.pth
+Đã lưu vocab: D:\Kỹ Thuật Học Sâu\My project\MyDeepLearningProject\model\vocab_travel_enhanced.json
+
+==================================================
+ĐÁNH GIÁ CUỐI CÙNG:
+  Accuracy: 1042/1050 = 99.24%
+==================================================
+✅ TRAIN_MODEL hoàn thành
+============================================================
+▶ BƯỚC: TEST_MODEL
+   Kiểm thử mô hình trên tập test - Accuracy: 100% ...
+   Lệnh: D:\Kỹ Thuật Học Sâu\My project\MyDeepLearningProject\.venv311\Scripts\python.exe test.py
+------------------------------------------------------------
+Sử dụng thiết bị: cpu
+Đã tải mô hình (vocab_size=654, intents=['book_flight', 'book_hotel', 'cancel_order', 'check_weather', 'get_directions', 'rent_car', 'travel_alert'])
+Đã đọc 39 câu từ D:\Kỹ Thuật Học Sâu\My project\MyDeepLearningProject\data\dataset\intents.csv
+Đánh giá trên: tập kiểm thử (8 câu) - 8 câu
+
+KẾT QUẢ ĐÁNH GIÁ
+  Accuracy: 100.00%
+  Loss trung bình: 0.1623
+
+CHI TIẾT CÁC CÂU
+  [✅] "I want to call off my order"  ->  cancel_order (thực) | cancel_order (dự đoán)
+  [✅] "What is the weather in Da Nang"  ->  check_weather (thực) | check_weather (dự đoán)
+  [✅] "Give me today's forecast for Tokyo"  ->  check_weather (thực) | check_weather (dự đoán)
+  [✅] "Find me the cheapest flight to Tokyo"  ->  book_flight (thực) | book_flight (dự đoán)
+  [✅] "I would like to fly from Da Nang to Paris"  ->  book_flight (thực) | book_flight (dự đoán)
+  [✅] "Help me book an airline ticket to Berlin"  ->  book_flight (thực) | book_flight (dự đoán)
+  [✅] "I need a plane ticket to Paris"  ->  book_flight (thực) | book_flight (dự đoán)
+  [✅] "Will it rain in Hanoi tomorrow"  ->  check_weather (thực) | check_weather (dự đoán)
+
+TÓM TẮT
+  ✅ Đúng: 8/8
+  ❌ Sai:  0/8
+  Accuracy: 100.00%
+
+Hoàn thành!
+✅ TEST_MODEL hoàn thành
+============================================================
+▶ BƯỚC: RUN_UI
+   Mở giao diệnTkinter...
+   (Nhấn Ctrl+C để thoát)
+------------------------------------------------------------
+✅ Đã tải mô hình PyTorch thành công.
+
+============================================================
+🎉 TOÀN BỘ PIPELINE HOÀN THÀNH!
+============================================================

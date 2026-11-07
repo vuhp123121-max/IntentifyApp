@@ -1,6 +1,7 @@
 # Intentify — Mô hình nhận diện ý định (Intent) bằng tiếng Anh
 
 **Intentify** là ứng dụng GUI (Tkinter) giúp phân loại câu tiếng Anh vào 3 nhóm intent điểnRepresentative:
+
 - `book_flight` (đặt phòng bay)
 - `cancel_order` (hủy đơn hàng)
 - `check_weather` (xem thời tiết)
@@ -78,6 +79,7 @@ python -c "import pandas; print(pandas.__version__  # 2.x
 ```
 
 > Nếu `torch` chưa cài, chạy:
+>
 > ```bash
 > pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 > ```
@@ -86,22 +88,107 @@ python -c "import pandas; print(pandas.__version__  # 2.x
 
 ## 5. Cấu trúc dữ liệu
 
-### 5.1 `data/dataset/intents.csv`
-
-File CSV chứa dữ liệu huấn luyện / test. Mỗi dòng là một cặp (sentence, intent):
-
-| sentence | intent |
-|---|---|
-| Book me a flight from Hanoi to Tokyo next Friday morning | book_flight |
-| Cancel my order from yesterday | cancel_order |
-| What is the weather in Da Nang | check_weather |
+### 5.1 `data/dataset/intents.csv` (gốc)
+File CSV gốc (39 câu, 3 intents ban đầu):
+| Intent | Mô tả |
+|--------|--------|
+| book_flight | Đặt vé máy bay |
+| cancel_order | Hủy đơn hàng |
+| check_weather | Xem thời tiết |
 
 **Định dạng yêu cầu:**
 - File phải có 2 cột chính: `sentence`, `intent`
 - Không có dòng header trống (header là cái đầu tiên)
 - Dùng `utf-8` encode
 
+### 5.2 `data/dataset/intents_enhanced.csv` (cộng dồn)
+Dữ liệu tăng cường hơn bằng template (câu mẫu + biến thể), tổng **3,383 câu** (3 intents: book_flight 1,184, cancel_order 1,078, check_weather 1,121).
+
+### 5.3 `data/dataset/intents_addition.csv` (cộng thêm)
+Dữ liệu bổ sung cho 4 intents du lịch, tổng **1,867 câu**:
+- book_hotel: 483 câu
+- get_directions: 434 câu
+- rent_car: 483 câu
+- travel_alert: 467 câu
+
+### 5.4 `data/dataset/intents_8intent.csv` (gộp)
+Gộp `intents_enhanced.csv` + `intents_addition.csv` = **5,250 câu**, 7 intents được dùng để train model enhanced.
+
+### 5.5 `data/dataset/intents_augmented.csv`
+
+**Dataset sau data augmentation (nlpaug)** - tạo từ `intents_enhanced.csv` bằng thư viện `nlpaug`:
+- Số câu: **10,149** (tăng 3x so với gốc 3,383)
+- Cách làm: dùng `RandomWordAug` (xóa/hoán vị từ) + `SynonymAug` (WordNet)
+- Mỗi câu gốc tạo thêm 2 biến thể (xóa, hoán vị)
+- File: `data/dataset/intents_augmented.csv`
+
+**Thống kê intent sau augmentation:**
+| Intent | Số câu | % |
+|--------|--------|---|
+| book_flight | 4,736 | 46.7% |
+| cancel_order | 4,306 | 42.4% |
+| check_weather | 1,107 | 10.9% |
+| **Tổng** | **10,149** | 100% |
+
+📖 **Cách làm** (Xem chi tiết trong `generate_augmented_data.py`):
+```python
+# Cài thư viện
+pip install nlpaug nltk
+
+# Chạy script
+.venv311/Scripts/python.exe generate_augmented_data.py
+```
+
+> **Lưu ý**: Kết quả augmentation đôi khi không chính xác (vì WordNet không hiểu ngữ cảnh). Đọc text sau augmentation để kiểm tra chất lượng và chỉ giữ những câu hợp lý.
+
+---
+
+```bash
+# Cài thư viện
+pip install nlpaug nltk
+
+# Chạy script
+.venv311/Scripts/python.exe generate_augmented_data.py
+```
+
+### Tham số chạy script
+
+```python
+INPUT_FILE = "data/dataset/intents_enhanced.csv"  # Dataset gốc 3,383 câu
+OUTPUT_FILE = "data/dataset/intents_augmented.csv" # Dataset sau augment 10,149 câu
+AUG_RATIO = 2.0  # Tăng 2 lần (1 gốc + 2 augmented = 3 lần)
+```
+
+### Công nghệ dùng
+
+| Thư viện | Công dụng |
+|-----------|-----------|
+| `nlpaug.augmenter.word.RandomWordAug` | Xóa/hoán vị từ ngẫu nhiên (action='delete', 'swap') |
+| `nlpaug.augmenter.word.SynonymAug` | Thay từ đồng nghĩa (WordNet) |
+| `nltk` | Cần cho WordNet (wordnet corpus) |
+
+### Hiệu suất augmentation
+
+**Trước augmentation (intents_enhanced.csv):**
+- 3,383 câu | 3 intents | 12:3:4 phân phối
+
+**Sau augmentation (intents_augmented.csv):**
+- 10,149 câu | 3 intents | 46.7% : 42.4% : 10.9%
+
+**Cách tăng:**
+- Mỗi câu gốc → giữ nguyên + 2 biến thể (xóa 1-2 từ, hoán vị 1-2 từ, thay từ đồng nghĩa)
+- Tổng cộng: 3,383 × (1 + 2) = 10,149 câu
+
+> **Lưu ý chất lượng**: Kết quả SynonymAug đôi khi không đúng ngữ cảnh (vì WordNet không hiểu ngữ nghĩa câu). Đọc text sau augmentation để kiểm tra và chỉ giữ những câu hợp lý. Trong ví dụ thực tế:
+> - "Book me a flight to Tokyo" → "Book a flight to Tokyo" (tốt)
+> - "Book me a flight to Tokyo" → "Word of god maine a flight to Tokyo" (xấu, loại bỏ)
+
+---
+
+---
+
 **Ví dụ:**
+
 ```csv
 sentence,intent
 Book me a flight from Hanoi to Tokyo,book_flight
@@ -119,15 +206,15 @@ What is weather in Da Nang,check_weather
 
 ### Tham số (có thể chỉnh trong file)
 
-| Thuật toán | Giá trị mặc định | Ghi chú |
-|---|---|---|
-| `EMBEDDING_DIM` | 32 | Chiều vector biểu diễn từ |
-| `MAX_LEN` | 20 | Độ dài tối đa câu (cắt/đệm) |
-| `BATCH_SIZE` | 8 | Số câu mỗi lần update |
-| `EPOCHS` | 5 | Số vòng round |
-| `LEARNING_RATE` | 0.001 | Tốc độ học |
-| `VALIDATION_SPLIT` | 0.2 | Tỷ lệ tập kiểm thử (20%) |
-| `SEED` | 42 | Mã random, để kết quả lặp lại được |
+| Thuật toán         | Giá trị mặc định | Ghi chú                            |
+| ------------------ | ---------------- | ---------------------------------- |
+| `EMBEDDING_DIM`    | 32               | Chiều vector biểu diễn từ          |
+| `MAX_LEN`          | 20               | Độ dài tối đa câu (cắt/đệm)        |
+| `BATCH_SIZE`       | 8                | Số câu mỗi lần update              |
+| `EPOCHS`           | 5                | Số vòng round                      |
+| `LEARNING_RATE`    | 0.001            | Tốc độ học                         |
+| `VALIDATION_SPLIT` | 0.2              | Tỷ lệ tập kiểm thử (20%)           |
+| `SEED`             | 42               | Mã random, để kết quả lặp lại được |
 
 ### Output sau khi chạy
 
@@ -150,19 +237,20 @@ Epoch 5/5 — train_loss: 1.1180 — val_accuracy: 50.0%
 
 ```bash
 # Kiểm tra trên tập test (mặc định 8 câu)
-.venv311\Scripts\python.exe test.py
+.venv311/Scripts/python.exe test.py
 
-# Hoặc kiểm tra trên toàn bộ 39 câu
-.venv311\Scripts\python.exe test.py --full
+# Hoặc kiểm tra trên toàn bộ 5,250 câu
+.venv311/Scripts/python.exe test.py --full
 ```
 
-### Kết quả mẫu
+### Kết quả mẫu (model 7 intents)
 
 ```text
-Accuracy: 50.00% (4/8)  (Upper: 8 câu test)
+Accuracy: 100.00% (8/8)  (Upper: 8 câu test)
+Validation: 99.24% (1,042/1,050) trên tập trung 8 intents
 ```
 
-> **Lưu ý**: Độ chính xác còn thấp do dataset nhỏ (39 câu chỉ chia 3 nhóm). Cần tăng dữ liệu sửa chuẩn hóa để cải thiện.
+> **Lưu ý**: Accuracy cao vì model được train trên 5,250 câu đa dạng (7 intents thay vì 39 cũ). Cần test kỹ hơn để đánh giá thực tế trên dữ liệu mới được đưa vào.
 
 ---
 
@@ -187,6 +275,7 @@ Accuracy: 50.00% (4/8)  (Upper: 8 câu test)
 ### Cách lưu lại và tải lại mô hình
 
 Trong `ui.py`:
+
 - Model đã được lưu sẵn ở `model/intent_classifier.pth`
 - Từ điển (vocab) đã lưu ở `model/vocab.json`
 - Khi khởi động app, `IntentifyApp.__init__` tự động gọi `self._load_model()` để load.

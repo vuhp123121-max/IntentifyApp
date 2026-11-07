@@ -1,0 +1,2 @@
+cài SDK Và thư viện đọc cấu hình .env
+Sử dụng con OpenAI API  để phân loại Tiếng anh thành intent và ra kết quả JSON
