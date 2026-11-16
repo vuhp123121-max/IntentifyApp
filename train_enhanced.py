@@ -1,7 +1,4 @@
-"""
-train_enhanced.py - Huấn luyện mô hình với dataset được mở rộng (1000+ câu mỗi intent)
-Sử dụng file data/dataset/intents_enhanced.csv thay vì intents.csv
-"""
+"""Train the travel intent model from the consolidated 7-intent dataset."""
 
 import csv
 import json
@@ -16,8 +13,8 @@ from model import IntentClassifier
 
 # ----------------- CẤU HÌNH -----------------
 DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents_8intent.csv"
-MODEL_SAVE_PATH = Path(__file__).parent / "model" / "intent_classifier_travel_enhanced.pth"
-VOCAB_SAVE_PATH = Path(__file__).parent / "model" / "vocab_travel_enhanced.json"
+MODEL_SAVE_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
+VOCAB_SAVE_PATH = Path(__file__).parent / "model" / "vocab.json"
 EPOCHS = 20                   # Tăng số epoch để học tốt hơn
 BATCH_SIZE = 32               # Tăng batch size vì có nhiều dữ liệu hơn
 LEARNING_RATE = 0.0005        # Giảm learning rate để huấn luyện ổn định

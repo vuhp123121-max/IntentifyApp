@@ -8,6 +8,7 @@ import time
 
 PROJECT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "."))
 VENV_PYTHON = os.path.join(PROJECT_DIR, ".venv311", "Scripts", "python.exe")
+PYTHON_COMMAND = [VENV_PYTHON, "-X", "utf8"]
 
 def run_step(name: str, command: list, description: str = ""):
     """Chạy một bước, in progress, kiểm tra result."""
@@ -54,8 +55,8 @@ def main():
     # 1. Train model
     if not run_step(
         "TRAIN_MODEL",
-        [VENV_PYTHON, "train_enhanced.py"],
-        "Huấn luyện mô hình 7 intents (5250 câu) - Epoch 1/20 ... Epoch 20/20 ...",
+        [*PYTHON_COMMAND, "train_enhanced.py"],
+        "Huấn luyện mô hình 7 intent từ CSV chuẩn (5.250 câu).",
     ):
         print("❌ Train thất bại, dừng!")
         sys.exit(1)
@@ -63,10 +64,11 @@ def main():
     # 2. Test model
     if not run_step(
         "TEST_MODEL",
-        [VENV_PYTHON, "test.py"],
-        "Kiểm thử mô hình trên tập test - Accuracy: 100% ...",
+        [*PYTHON_COMMAND, "test.py"],
+        "Đánh giá mô hình trên tập validation (20% dữ liệu).",
     ):
-        print("⚠️  Test thất bại, vẫn tiếp tục...")
+        print("❌ Đánh giá thất bại, dừng trước khi mở giao diện.")
+        sys.exit(1)
 
     # 3. Run UI
     print("=" * 60)
@@ -76,11 +78,17 @@ def main():
     print("-" * 60)
 
     try:
-        subprocess.run([VENV_PYTHON, "ui.py"], cwd=PROJECT_DIR)
+        ui_result = subprocess.run([*PYTHON_COMMAND, "ui.py"], cwd=PROJECT_DIR)
     except KeyboardInterrupt:
         print("\n✅ UI đã thoát.")
+        ui_result = None
     except Exception as e:
         print(f"⚠️  UI xuất hiện lỗi (có thể đã chạy thành công): {e}")
+        sys.exit(1)
+
+    if ui_result is not None and ui_result.returncode != 0:
+        print(f"❌ UI thất bại (exit code: {ui_result.returncode}).")
+        sys.exit(ui_result.returncode)
 
     print()
     print("=" * 60)

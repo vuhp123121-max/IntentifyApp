@@ -4,14 +4,14 @@ test.py - Đánh giá mô hình nhận diện intent.
 Quy trình:
   1. Đọc mô hình đã huấn luyện từ model/intent_classifier.pth
   2. Đọc từ điển (vocab) từ model/vocab.json
-  3. Đọc dữ liệu từ data/dataset/intents.csv
+  3. Đọc dữ liệu từ data/dataset/intents_8intent.csv
   4. Mã hóa các câu thành mã token
   5. Dự đoán intent của mỗi câu
   6. Tính độ chính xác và in ra những câu bị phân loại sai
 
 Cách chạy:
-  python test.py                 # Đánh giá tập kiểm thử (8 câu)
-  python test.py --full          # Đánh giá toàn bộ dữ liệu (39 câu)
+  python test.py                 # Đánh giá tập kiểm thử (khoảng 1,050 câu)
+  python test.py --full          # Đánh giá toàn bộ dữ liệu (5,250 câu)
 """
 
 import argparse
@@ -27,7 +27,7 @@ from torch.utils.data import DataLoader, Dataset
 from model import IntentClassifier
 
 # ----------------- CẤU HÌNH -----------------
-DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents.csv"
+DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents_8intent.csv"
 MODEL_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
 VOCAB_PATH = Path(__file__).parent / "model" / "vocab.json"
 
@@ -47,7 +47,8 @@ def set_seed(seed: int) -> None:
 
 def load_data(path: Path):
     """Đọc file CSV và trả về danh sách dòng."""
-    with path.open("r", encoding="utf-8", newline="") as file:
+    # utf-8-sig also handles CSV files saved with a UTF-8 byte-order mark.
+    with path.open("r", encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
 
     if not rows or "sentence" not in rows[0] or "intent" not in rows[0]:
@@ -132,7 +133,7 @@ def main():
     parser.add_argument(
         "--full",
         action="store_true",
-        help="Đánh giá toàn bộ dữ liệu (39 câu) thay vì tập kiểm thử (8 câu)",
+        help="Đánh giá toàn bộ dữ liệu (5,250 câu) thay vì tập kiểm thử",
     )
     args = parser.parse_args()
 
@@ -153,6 +154,7 @@ def main():
         padding_idx=0,
     )
     model.load_state_dict(checkpoint["model_state_dict"])
+    model.to(device)
     model.eval()
 
     # 5. Đọc dữ liệu
@@ -168,7 +170,7 @@ def main():
         _, val_idx = train_validation_split(rows, VALIDATION_SPLIT, SEED)
         test_sentences = [rows[i]["sentence"] for i in val_idx]
         test_labels = [intent2idx[rows[i]["intent"]] for i in val_idx]
-        test_type = "tập kiểm thử (8 câu)"
+        test_type = "tập validation (20%)"
 
     print(f"Đánh giá trên: {test_type} - {len(test_sentences)} câu")
 
@@ -186,6 +188,7 @@ def main():
     print("\nCHI TIẾT CÁC CÂU")
     correct_count = 0
     wrong_count = 0
+    predictions = []
     with torch.no_grad():
         for inputs, labels in test_loader:
             inputs = inputs.to(device)
@@ -193,9 +196,12 @@ def main():
             outputs = model(inputs)
             preds = outputs.argmax(dim=1)
             for i in range(len(labels)):
-                sent = test_sentences[i]
+                row_index = len(predictions)
+                sent = test_sentences[row_index]
                 true_label = intents[labels[i].item()]
-                pred_label = intents[preds[i].item()]
+                predicted_index = preds[i].item()
+                pred_label = intents[predicted_index]
+                predictions.append(predicted_index)
                 if true_label == pred_label:
                     status = "✅"
                     correct_count += 1
@@ -217,7 +223,9 @@ def main():
         print("\nPHÂN TÍCH LỖI:")
         for idx in range(len(test_sentences)):
             true_label = intents[test_labels[idx]]
-            pred_label = intents[preds[idx]]
+            pred_label = intents[predictions[idx]]
+            if true_label != pred_label:
+                print(f'  "{test_sentences[idx]}" -> thực: {true_label}, dự đoán: {pred_label}')
 
     print("\nHoàn thành!")
 

@@ -3,7 +3,7 @@
 1. Chốt yêu cầu và luồng sử dụng
    Xác định đầu vào cần hỗ trợ (câu nhập trực tiếp, .txt/.csv, giọng nói), các intent cần nhận diện và cách xử lý câu không thuộc intent nào. Chốt tùy chọn ngôn ngữ đầu vào và ngôn ngữ hiển thị kết quả (Anh/Việt).
 2. Kiểm tra dữ liệu
-   Xem cấu trúc và nhãn trong data/dataset/example.csv, kiểm tra dữ liệu có đủ ví dụ cho từng intent không, rồi xác định cách chia tập huấn luyện và kiểm tra. Không sửa dữ liệu gốc; nếu cần dữ liệu bổ sung, tạo tệp riêng sau khi thống nhất định dạng.
+   Xem cấu trúc và nhãn trong data/dataset/intents_8intent.csv, kiểm tra dữ liệu có đủ ví dụ cho từng intent không, rồi xác định cách chia tập huấn luyện và kiểm tra. Không sửa dữ liệu gốc; nếu cần dữ liệu bổ sung, tạo tệp riêng sau khi thống nhất định dạng.
 3. Xây dựng bộ nhận diện
    Bắt đầu với mô hình đơn giản, dễ đánh giá: TF-IDF kết hợp bộ phân loại hoặc so khớp câu tương đồng. Xử lý câu rỗng, nhãn không hợp lệ và trường hợp độ tin cậy thấp.
 4. Hoàn thiện train.py và test.py

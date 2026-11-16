@@ -24,8 +24,6 @@ RED = "#e1313d"
 
 MAX_LEN = 20
 EMBEDDING_DIM = 32
-VOCAB_SIZE = 112
-NUM_CLASSES = 3
 
 MODEL_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
 VOCAB_PATH = Path(__file__).parent / "model" / "vocab.json"
@@ -329,8 +327,6 @@ class IntentifyApp(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
-        self.single_button.config(state="normal")
-
     def encode_sentence(self, sentence: str, vocab: dict, max_len: int) -> list:
         """
         Mã hóa câu thành danh sách mã token (id).
@@ -366,15 +362,6 @@ class IntentifyApp(tk.Tk):
         except Exception as e:
             return {"intent": "error", "confidence": 0.0, "scores": [],
                     "error": str(e)}
-
-    def _show_single_result(self, sentence, result):
-        tokens = sentence.lower().replace("\n", "").split()[:max_len]
-        ids = []
-        for token in tokens:
-            ids.append(vocab.get(token, vocab.get("<UNK>", 1)))
-        while len(ids) < max_len:
-            ids.append(0)
-        return ids
 
     def _show_single_result(self, sentence, result):
         """
@@ -607,7 +594,7 @@ class IntentifyApp(tk.Tk):
         try:
             with open(path, "w", encoding="utf-8-sig", newline="") as file:
                 writer = csv.DictWriter(
-                    file, fieldnames=("sentence", "intent", "confidence", "reasoning")
+                    file, fieldnames=("sentence", "intent", "confidence", "scores")
                 )
                 writer.writeheader()
                 writer.writerows(self._batch_results)

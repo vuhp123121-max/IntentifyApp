@@ -2,7 +2,7 @@
 train.py - Huấn luyện mô hình nhận diện intent.
 
 Quy trình:
-  1. Đọc dữ liệu từ data/dataset/intents.csv
+  1. Đọc dữ liệu chuẩn từ data/dataset/intents_8intent.csv
   2. Xây từ điển (vocab) và ánh xạ mỗi intent -> số nguyên
   3. Chia dữ liệu thành tập huấn luyện và tập kiểm tra
   4. Tạo mô hình IntentClassifier, loss và optimizer
@@ -25,7 +25,7 @@ from torch.utils.data import DataLoader, Dataset
 from model import IntentClassifier
 
 # ----------------- CẤU HÌNH -----------------
-DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents.csv"
+DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents_8intent.csv"
 MODEL_SAVE_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
 VOCAB_SAVE_PATH = Path(__file__).parent / "model" / "vocab.json"
 

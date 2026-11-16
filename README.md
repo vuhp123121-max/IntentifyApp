@@ -1,10 +1,9 @@
-# Intentify — Mô hình nhận diện ý định (Intent) bằng tiếng Anh
+# Intentify — Nhận diện intent du lịch bằng PyTorch
 
-**Intentify** là ứng dụng GUI (Tkinter) giúp phân loại câu tiếng Anh vào 3 nhóm intent điểnRepresentative:
+**Intentify** là ứng dụng Tkinter phân loại câu tiếng Anh vào 7 intent:
 
-- `book_flight` (đặt phòng bay)
-- `cancel_order` (hủy đơn hàng)
-- `check_weather` (xem thời tiết)
+- `book_flight`, `book_hotel`, `cancel_order`, `check_weather`
+- `get_directions`, `rent_car`, `travel_alert`
 
 Dự án được xây dựng bằng **Python + PyTorch + Tkinter**, với mục đích học sâu hiểu cách xây dựng pipeline hoàn chỉnh: từ dữ liệu gốc → tiền xử lý → xây vocab → huấn luyện mô hình → đánh giá → giao diện người dùng → dự đoán thực thời gian.
 
@@ -18,11 +17,13 @@ Intentify/
 ├── train.py              # Huấn luyện, đánh giá, lưu mô hình
 ├── test.py               # Đánh giá mô hình đã lưu
 ├── ui.py                 # Giao diện Tkinter (giao diện người dùng)
-├── llm_client.py         # Gọi API OpenAI (fallback cho dự đoán không chắc chắn)
+├── llm_client.py         # Client OpenAI độc lập (chưa nối vào giao diện)
 ├── data/
 │   └── dataset/
-│       ├── intents.csv     # Dữ liệu huấn luyện / test (cột: sentence, intent)
-│       └── example.csv     # Ví dụ định dạng CSV
+│       ├── intents_8intent.csv # Dataset huấn luyện chuẩn: 5.250 câu, 7 intent
+│       ├── intents.csv         # Dataset gốc nhỏ: 39 câu, 3 intent
+│       ├── intents_enhanced.csv # Nguồn dữ liệu trung gian
+│       └── intents_addition.csv # Nguồn bổ sung 4 intent du lịch
 ├── model/
 │   ├── intent_classifier.pth  # Trọng số mô hình đã huấn luyện
 │   └── vocab.json         # Từ điển: từ → id (đã được huấn luyện)
@@ -34,11 +35,11 @@ Intentify/
 
 ## 2. Tính năng
 
-- **Phân loại intent**: Nhận câu tiếng Anh, trả về intent (book_flight / cancel_order / check_weather) kèm độ tin cậy (confidence).
+- **Phân loại intent**: Nhận câu tiếng Anh, trả về một trong 7 intent kèm confidence từ softmax.
 - **Giao diện Tkinter**: Giao diện đồ họa thân thiện, có 4 tab (Analyze, Batch, History, Help).
 - **Mã hóa câu**: Chuyển câu → list ids bằng từ điển đã lưu, cắt/đệm đến `MAX_LEN = 20`.
-- **Evaluation**: Có thể test trên tập test (8 câu) hoặc toàn bộ dataset (39 câu).
-- **Fallback LLM**: Khi độ tin cậy thấp (< 70%) có thể gợi ý dùng `llm_client.py` (OpenAI) để làm rõ.
+- **Evaluation**: Tập validation chiếm 20% (1.050 câu); có thể đánh giá cả 5.250 câu bằng `--full`.
+- **OpenAI API**: `llm_client.py` hiện là mô-đun riêng; giao diện chưa gọi mô-đun này.
 - **Batch check**: Xử lý nhiều câu cùng lúc, xuất kết quả dưới dạng bảng.
 
 ---
@@ -88,6 +89,8 @@ python -c "import pandas; print(pandas.__version__  # 2.x
 
 ## 5. Cấu trúc dữ liệu
 
+Các file nguồn bên dưới được giữ để tra cứu và tái tạo dữ liệu; pipeline hiện tại chỉ đọc `intents_8intent.csv`.
+
 ### 5.1 `data/dataset/intents.csv` (gốc)
 File CSV gốc (39 câu, 3 intents ban đầu):
 | Intent | Mô tả |
@@ -114,32 +117,9 @@ Dữ liệu bổ sung cho 4 intents du lịch, tổng **1,867 câu**:
 ### 5.4 `data/dataset/intents_8intent.csv` (gộp)
 Gộp `intents_enhanced.csv` + `intents_addition.csv` = **5,250 câu**, 7 intents được dùng để train model enhanced.
 
-### 5.5 `data/dataset/intents_augmented.csv`
+### 5.5 Dataset augmentation (tùy chọn)
 
-**Dataset sau data augmentation (nlpaug)** - tạo từ `intents_enhanced.csv` bằng thư viện `nlpaug`:
-- Số câu: **10,149** (tăng 3x so với gốc 3,383)
-- Cách làm: dùng `RandomWordAug` (xóa/hoán vị từ) + `SynonymAug` (WordNet)
-- Mỗi câu gốc tạo thêm 2 biến thể (xóa, hoán vị)
-- File: `data/dataset/intents_augmented.csv`
-
-**Thống kê intent sau augmentation:**
-| Intent | Số câu | % |
-|--------|--------|---|
-| book_flight | 4,736 | 46.7% |
-| cancel_order | 4,306 | 42.4% |
-| check_weather | 1,107 | 10.9% |
-| **Tổng** | **10,149** | 100% |
-
-📖 **Cách làm** (Xem chi tiết trong `generate_augmented_data.py`):
-```python
-# Cài thư viện
-pip install nlpaug nltk
-
-# Chạy script
-.venv311/Scripts/python.exe generate_augmented_data.py
-```
-
-> **Lưu ý**: Kết quả augmentation đôi khi không chính xác (vì WordNet không hiểu ngữ cảnh). Đọc text sau augmentation để kiểm tra chất lượng và chỉ giữ những câu hợp lý.
+`generate_augmented_data.py` có thể tạo `data/dataset/intents_augmented.csv` khi cần thử nghiệm augmentation. File kết quả không được lưu trong dataset hiện tại và không được dùng bởi pipeline train/test đang hoạt động.
 
 ---
 
@@ -200,8 +180,10 @@ What is weather in Da Nang,check_weather
 
 ## 6. Huấn luyện mô hình (train.py)
 
+Dataset chuẩn dùng chung là `data/dataset/intents_8intent.csv` (5.250 câu, 7 intent). Cả `train.py` và `train_enhanced.py` đọc file này và ghi chung checkpoint `model/intent_classifier.pth`. Dùng `train_enhanced.py` cho cấu hình 20 epoch; `train.py` là cấu hình cơ bản 5 epoch.
+
 ```bash
-.venv311\Scripts\python.exe train.py
+.venv311\Scripts\python.exe train_enhanced.py
 ```
 
 ### Tham số (có thể chỉnh trong file)
@@ -218,39 +200,30 @@ What is weather in Da Nang,check_weather
 
 ### Output sau khi chạy
 
-- `model/intent_classifier.pth` — trọng số mô hình (kích thước ~18KB)
+- `model/intent_classifier.pth` — trọng số mô hình
 - `model/vocab.json` — từ điển (vocab) được lưu dưới dạng JSON
 - Kết quả console: độ lỗi (loss) và độ chính xác (accuracy) sau mỗi epoch.
-
-```text
-Epoch 1/5 — train_loss: 1.1779 — val_accuracy: 37.5%
-Epoch 2/5 — train_loss: 1.1476 — val_accuracy: 45.5%
-Epoch 3/5 — train_loss: 1.1297 — val_accuracy: 48.5%
-Epoch 4/5 — train_loss: 1.1217 — val_accuracy: 50.0%
-Epoch 5/5 — train_loss: 1.1180 — val_accuracy: 50.0%
-✅ Mô hình đã được lưu tại: model/intent_classifier.pth
-```
 
 ---
 
 ## 7. Đánh giá mô hình (test.py)
 
 ```bash
-# Kiểm tra trên tập test (mặc định 8 câu)
+# Kiểm tra trên tập validation (20%, khoảng 1.050 câu)
 .venv311/Scripts/python.exe test.py
 
-# Hoặc kiểm tra trên toàn bộ 5,250 câu
+# Hoặc kiểm tra trên toàn bộ 5.250 câu
 .venv311/Scripts/python.exe test.py --full
 ```
 
 ### Kết quả mẫu (model 7 intents)
 
 ```text
-Accuracy: 100.00% (8/8)  (Upper: 8 câu test)
-Validation: 99.24% (1,042/1,050) trên tập trung 8 intents
+Epoch 20/20 — Train Loss: 0.0738 — Val Loss: 0.0805 — Val Accuracy: 99.24%
+Validation: 99.24% (1,042/1,050)
 ```
 
-> **Lưu ý**: Accuracy cao vì model được train trên 5,250 câu đa dạng (7 intents thay vì 39 cũ). Cần test kỹ hơn để đánh giá thực tế trên dữ liệu mới được đưa vào.
+> **Lưu ý**: Đây là kết quả trên validation được tách ngẫu nhiên từ dữ liệu tổng hợp; các câu mẫu gần nhau có thể khiến kết quả cao hơn khả năng tổng quát hóa trên câu mới.
 
 ---
 
@@ -263,14 +236,14 @@ Validation: 99.24% (1,042/1,050) trên tập trung 8 intents
 ### Cách sử dụng
 
 1. **Analyze** (Thao tác 1 lớp)
-   - Nhập câu tiếng Anh vào ô văn bản, hoặc nhấp chọn ví dụ định sẵn.
-   - Nhấn `Find the intent` → Mô hình sẽ trả về: tên intent, độ tin cậy (%, thanh tiến độ), và thông tin chi tiết (từ → To → Date / Time) dựa trên từ khóa.
+   - Nhập câu tiếng Anh vào ô văn bản hoặc tải một file `.txt` / `.csv`.
+   - Nhấn `Find the intent` để nhận nhãn intent và confidence từ model cục bộ.
 
 2. **Batch** (Xử lý nhiều câu)
    - Tải file `.txt` / `.csv`, hoặc dán danh sách câu một lần.
    - Nhấn `Find the intents` để nhận kết quả nhiều dòng dưới dạng bảng.
 
-3. **History** / **Help** — Hiển thị lịch sử / hỗ trợ.
+3. **History** / **Help** — Lịch sử chỉ được giữ trong phiên hiện tại; Help mô tả các intent và cách dùng.
 
 ### Cách lưu lại và tải lại mô hình
 
@@ -296,7 +269,7 @@ class IntentClassifier(nn.Module):
             embedding_dim=embedding_dim,
             padding_idx=padding_idx,
         )
-        self.classifier = nn.Linear(embedding_dim, num_classes)  # 3 lớp output (book_flight, cancel_order, check_weather)
+        self.classifier = nn.Linear(embedding_dim, num_classes)  # 7 lớp output tương ứng 7 intent
 
     def forward(self, token_ids):
         # Lấy vector embedding per token
@@ -311,7 +284,7 @@ class IntentClassifier(nn.Module):
         token_counts = mask.sum(dim=1).clamp(min=1)
         sentence_embeddings = summed_embeddings / token_counts
 
-        # Trả về logits ra 3 lớp
+        # Trả về logits ra các lớp intent
         return self.classifier(sentence_embeddings)
 ```
 
@@ -328,44 +301,20 @@ Mask → sóng từ khác <PAD> (0)
   ↓
 Mean pooling → (batch, 32)
   ↓
-Linear layer → (batch, 3) → logits
+Linear layer → (batch, 7) → logits
   ↓
 Softmax → confidence
   ↓
-argmax → intent (0→book_flight, 1→cancel_order, 2→check_weather)
+argmax → vị trí intent trong danh sách nhãn đã lưu cùng checkpoint
 ```
 
 ---
 
-## 10. Fallback LLM (llm_client.py)
+## 10. OpenAI API (`llm_client.py`)
 
-Khi mô hình không chắc chắn (`confidence < 0.7`), ứng dụng có thể gợi ý gọi `llm_client.py` bằng `OPENAI_API_KEY` trong file `.env`.
+`llm_client.py` là client riêng, dùng OpenAI SDK và phản hồi theo schema `intent`, `confidence`, `reasoning`. Hiện `ui.py` chưa gọi client này; giao diện đang dùng model PyTorch cục bộ. Vì vậy, OpenAI API không nằm trong luồng chạy mặc định.
 
-```python
-# llm_client.py — Ví dụ gọi API OpenAI JSON mode
-import os
-import json
-import requests
-
-API_KEY = os.getenv("OPENAI_API_KEY")  # Đọc từ file .env
-API_URL = "https://api.openai.com/v1/chat/completions"
-
-def query_intent_from_llm(sentence: str) -> dict:
-    headers = {"Authorization": f"Bearer {API_KEY}"}
-    payload = {
-        "model": "gpt-4o-mini",
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": "Return JSON: {\"intent\": \"\", \"confidence\": 0.0}"},
-            {"role": "user", "content": f"Classify intent: {sentence}"},
-        ],
-    }
-    response = requests.post(API_URL, headers=headers, json=payload)
-    data = response.json()
-    return json.loads(data["choices"][0]["message"]["content"])
-```
-
-> **Lưu ý**: Giữ an toàn, không để lộ `OPENAI_API_KEY` (đã nằm trong `.gitignore`).
+API key được đọc từ `.env` qua `python-dotenv`. Không ghi key vào mã nguồn hoặc chia sẻ key trong ảnh chụp màn hình.
 
 ---
 
