@@ -14,11 +14,15 @@ from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
+from dotenv import load_dotenv
 
+from arbiter import classify_with_arbiter
 from llm_client import INTENTS, classify_intent
+from pytorch_intent import PyTorchIntentPredictor
 from tfidf_intent import TfidfIntentClassifier
 
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env", override=False)
 HISTORY_PATH = ROOT / "history.json"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_HISTORY_ITEMS = 500
@@ -31,6 +35,7 @@ _history_lock = threading.Lock()
 _ocr_lock = threading.Lock()
 _ocr_engine = None
 _intent_model = None
+_pytorch_intent_model = None
 LOGGER = logging.getLogger(__name__)
 
 
@@ -42,6 +47,16 @@ def _load_intent_model():
         if model_path.exists():
             _intent_model = TfidfIntentClassifier.load(model_path)
     return _intent_model
+
+
+def _load_pytorch_intent_model():
+    """Load the trained PyTorch checkpoint once for the web process."""
+    global _pytorch_intent_model
+    if _pytorch_intent_model is None:
+        checkpoint = ROOT / "model" / "intent_classifier.pth"
+        if checkpoint.exists():
+            _pytorch_intent_model = PyTorchIntentPredictor(checkpoint)
+    return _pytorch_intent_model
 
 
 def _load_history() -> list[dict]:
@@ -71,43 +86,41 @@ def _language(value: str | None, default: str) -> str:
 
 
 def _classify(sentence: str, input_language: str, output_language: str) -> dict:
-    model = _load_intent_model()
     backend = os.getenv("INTENT_BACKEND", "tfidf").strip().lower()
-    if model is not None and backend != "ollama":
-        prediction = model.predict(sentence)
-        threshold = float(os.getenv("OLLAMA_REVIEW_THRESHOLD", "0.70"))
-        result = {
-            "sentence": sentence,
-            "intent": prediction["intent"],
-            "confidence": prediction["confidence"],
-            "reasoning": "Dự đoán bằng TF-IDF + Logistic Regression đã huấn luyện cục bộ.",
-            "source": "TF-IDF + Logistic Regression (local)",
-            "scores": prediction["scores"],
-            "ollama_review": None,
-        }
-        if prediction["confidence"] < threshold:
-            try:
-                review = classify_intent(
-                    sentence,
-                    input_language=input_language,
-                    output_language=output_language,
-                    allowed_intents=model.intents,
-                    suggested_intent=prediction["intent"],
-                    suggested_confidence=prediction["confidence"],
-                )
-                result["ollama_review"] = {
-                    "intent": review.intent,
-                    "confidence": review.confidence,
-                    "reasoning": review.reasoning,
-                    "agrees": review.intent == prediction["intent"],
-                }
-            except Exception as error:
-                LOGGER.warning("Ollama confidence review failed: %s", error)
-                result["ollama_review"] = {"error": str(error)}
-        return result
+    if backend == "pytorch":
+        model = _load_pytorch_intent_model()
+        if model is not None:
+            threshold = float(os.getenv("PYTORCH_OLLAMA_THRESHOLD", "0.70"))
+            return classify_with_arbiter(
+                sentence,
+                input_language,
+                output_language,
+                model,
+                classify_intent,
+                threshold=threshold,
+                log_path=ROOT / "logs" / "arbiter.jsonl",
+            )
+        LOGGER.warning("PyTorch checkpoint missing; falling back to configured TF-IDF/Ollama backend.")
 
-    # Ollama can be selected explicitly, and remains the fallback before the
-    # TF-IDF checkpoint has been trained.
+    if backend == "tfidf":
+        model = _load_intent_model()
+    else:
+        model = None
+    if model is not None and backend == "tfidf":
+        threshold = float(os.getenv("OLLAMA_REVIEW_THRESHOLD", "0.70"))
+        return classify_with_arbiter(
+            sentence,
+            input_language,
+            output_language,
+            model,
+            classify_intent,
+            threshold=threshold,
+            log_path=ROOT / "logs" / "arbiter.jsonl",
+            primary_name="TF-IDF + Logistic Regression",
+            primary_key="tfidf",
+        )
+
+    # Ollama can also be selected directly in .env with INTENT_BACKEND=ollama.
     prediction = classify_intent(
         sentence,
         input_language=input_language,
@@ -116,10 +129,12 @@ def _classify(sentence: str, input_language: str, output_language: str) -> dict:
     return {
         "sentence": sentence,
         "intent": prediction.intent,
-        "confidence": prediction.confidence,
+        "self_reported_confidence": prediction.self_reported_confidence,
         "reasoning": prediction.reasoning,
         "source": "Ollama (local)",
         "scores": [],
+        "status": prediction.status,
+        "error": prediction.error,
     }
 
 

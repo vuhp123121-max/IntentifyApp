@@ -16,6 +16,7 @@ DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents_8intent.csv"
 EXPANSION_SPLITS_PATH = Path(__file__).parent / "data" / "dataset" / "intent_expansion_splits.csv"
 MODEL_SAVE_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
 VOCAB_SAVE_PATH = Path(__file__).parent / "model" / "vocab.json"
+OLLAMA_LABELS_PATH = Path(__file__).parent / "data" / "annotations" / "intents_ollama_labeled.csv"
 EPOCHS = 20                   # Tăng số epoch để học tốt hơn
 BATCH_SIZE = 32               # Tăng batch size vì có nhiều dữ liệu hơn
 LEARNING_RATE = 0.0005        # Giảm learning rate để huấn luyện ổn định
@@ -134,6 +135,29 @@ def prepare_splits(rows):
     return train_rows, val_rows
 
 
+def load_reviewed_ollama_rows(path, allowed_intents, existing_sentences):
+    """Load only human-approved Ollama labels, excluding duplicates and invalid results."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    seen = {" ".join(text.casefold().split()) for text in existing_sentences}
+    accepted = []
+    with path.open("r", encoding="utf-8-sig", newline="") as file:
+        for row in csv.DictReader(file):
+            sentence = row.get("sentence", "").strip()
+            intent = row.get("intent", "").strip()
+            reviewed = row.get("reviewed", "").strip().lower() in {"true", "1", "yes"}
+            status = row.get("status", "ok").strip().lower()
+            key = " ".join(sentence.casefold().split())
+            if not reviewed or status not in {"", "ok"} or not sentence or intent not in allowed_intents:
+                continue
+            if key in seen:
+                continue
+            accepted.append({"sentence": sentence, "intent": intent, "source": "ollama_reviewed"})
+            seen.add(key)
+    return accepted
+
+
 def train():
     # Đặt random seed
     set_seed(SEED)
@@ -145,7 +169,14 @@ def train():
     # Split before building the vocabulary to avoid seeing held-out text.
     print("Chia train/validation theo intent...")
     train_rows, val_rows = prepare_splits(rows)
+    reviewed_rows = load_reviewed_ollama_rows(
+        OLLAMA_LABELS_PATH,
+        {row["intent"] for row in rows},
+        [row["sentence"] for row in rows],
+    )
+    train_rows.extend(reviewed_rows)
     print(f"  Train: {len(train_rows)}, Validation: {len(val_rows)}")
+    print(f"  Added reviewed Ollama rows to train: {len(reviewed_rows)}")
 
     print("Đang xây dựng từ điển từ phần train...")
     vocab = build_vocab(train_rows, min_freq=MIN_FREQ)

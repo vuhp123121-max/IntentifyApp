@@ -1,38 +1,17 @@
-"""Classify travel intents with a local Ollama model."""
+"""Intent classification adapter built on the shared Ollama client."""
 
-import os
 from dataclasses import dataclass
-from pathlib import Path
 
-import requests
-from dotenv import load_dotenv
-
-
-ENV_PATH = Path(__file__).resolve().parent / ".env"
-DEFAULT_HOST = "http://localhost:11434"
-DEFAULT_MODEL = "qwen3:8b"
-
-INTENTS = (
-    "book_flight",
-    "book_hotel",
-    "cancel_order",
-    "check_weather",
-    "get_directions",
-    "rent_car",
-    "travel_alert",
-    "check_visa",
-    "plan_trip",
-    "check_baggage",
-    "modify_booking",
-    "out_of_scope",
-)
+from ollama_client import INTENTS, request_json
 
 
 @dataclass
 class IntentPrediction:
-    intent: str
-    confidence: float
+    intent: str | None
+    self_reported_confidence: float | None
     reasoning: str
+    status: str = "ok"
+    error: str | None = None
 
 
 def classify_intent(
@@ -43,103 +22,72 @@ def classify_intent(
     suggested_intent: str | None = None,
     suggested_confidence: float | None = None,
 ) -> IntentPrediction:
-    """Return an intent, a model-estimated confidence, and a short explanation."""
+    """Classify text; Ollama's self-reported confidence is informational only."""
     if not sentence.strip():
         raise ValueError("The input sentence cannot be empty.")
     allowed_intents = tuple(allowed_intents or INTENTS)
-    if not allowed_intents:
-        raise ValueError("At least one allowed intent must be provided.")
+    if not allowed_intents or any(label not in INTENTS for label in allowed_intents):
+        raise ValueError("Allowed intents must be selected from the supported labels.")
 
-    # Reload configuration on each request so model/host changes take effect.
-    load_dotenv(ENV_PATH, override=True)
-    host = os.getenv("OLLAMA_HOST", DEFAULT_HOST).rstrip("/")
-    model_name = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
-
-    system_prompt = (
-        "Classify the user's complete text into exactly one primary intent. "
-        "For a paragraph, infer its main purpose from the whole passage; do not classify "
-        "only by a mentioned keyword. The input language is "
+    prompt = (
+        "Classify the user's complete text into exactly one primary intent. For a paragraph, "
+        "use its main purpose rather than a mentioned keyword. The input language is "
         f"{input_language}. Supported intents: "
-        "book_flight means searching for, comparing, or making a new flight booking; "
-        "book_hotel means searching for or booking lodging; "
-        "cancel_order means cancelling an existing booking or order; "
-        "check_weather means asking about weather conditions or forecasts; "
-        "get_directions means asking for a route or navigation; "
-        "rent_car means renting a car or other vehicle; "
-        "travel_alert means travel warnings, advisories, safety risks, disruptions, "
-        "or official information that helps travelers stay safe. A passage explaining "
-        "why travel alerts matter belongs to travel_alert even if it mentions weather "
-        "as an example. check_visa means asking about visa or entry-permit requirements, "
-        "eligibility, documents, or application steps; it is about entry permission, "
-        "not planning places to visit. plan_trip means creating or adjusting an itinerary, "
-        "choosing activities, destinations, or a travel schedule; use get_directions for "
-        "navigation to a specific place. check_baggage means asking about luggage allowance, "
-        "bag size or weight, carry-on rules, or baggage fees. modify_booking means changing "
-        "an existing reservation's date, time, passenger details, seat, or other booking "
-        "details; use cancel_order when the user wants to cancel it. Use out_of_scope when "
-        "no supported travel intent is the main "
-        "purpose or the text is ambiguous. Choose only from these dataset labels: "
-        f"{', '.join(allowed_intents)}. Return a confidence estimate from 0 to 1 "
-        f"and a brief explanation written in {output_language}. Do not provide private "
-        "chain-of-thought; give only a short reason based on the request."
+        "book_flight: search, compare, or make a new flight booking; "
+        "book_hotel: search for or book lodging; cancel_order: cancel an existing booking; "
+        "check_weather: ask about weather; get_directions: ask for a route; "
+        "rent_car: rent a vehicle; travel_alert: travel warnings, advisories, safety risks, "
+        "or disruptions; check_visa: ask about visa or entry-permit requirements; "
+        "plan_trip: choose destinations, activities, or an itinerary; check_baggage: ask about "
+        "luggage allowance, size, weight, carry-on rules, or fees; modify_booking: change an "
+        "existing reservation's date, time, passenger, seat, or other details; "
+        "out_of_scope: no supported intent is the main purpose or the text is ambiguous. "
+        f"Choose exactly one of: {', '.join(allowed_intents)}. Return a confidence estimate "
+        f"from 0 to 1 and a brief explanation in {output_language}. Do not provide private "
+        "chain-of-thought; give only a short reason."
     )
     if suggested_intent is not None:
-        system_prompt += (
-            f" A TF-IDF classifier predicted '{suggested_intent}' with confidence "
-            f"{float(suggested_confidence or 0):.4f}. Independently review the full text; "
-            "you may agree or choose a different allowed label."
+        prompt += (
+            f" A local TF-IDF model predicted '{suggested_intent}' with score "
+            f"{float(suggested_confidence or 0):.4f}; independently review the full text."
         )
+
     schema = {
         "type": "object",
         "properties": {
             "intent": {"type": "string", "enum": list(allowed_intents)},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "self_reported_confidence": {"type": "number", "minimum": 0, "maximum": 1},
             "reasoning": {"type": "string"},
         },
-        "required": ["intent", "confidence", "reasoning"],
+        "required": ["intent", "self_reported_confidence", "reasoning"],
+        "additionalProperties": False,
     }
 
-    try:
-        response = requests.post(
-            f"{host}/api/chat",
-            json={
-                "model": model_name,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": sentence.strip()},
-                ],
-                "format": schema,
-                "stream": False,
-                "options": {"temperature": 0},
-            },
-            timeout=180,
-        )
-    except requests.ConnectionError as exc:
-        raise RuntimeError(
-            "Cannot connect to Ollama at " + host + ". Start Ollama and ensure the model "
-            + model_name + " is installed (run: ollama pull " + model_name + ")."
-        ) from exc
-    except requests.Timeout as exc:
-        raise RuntimeError("Ollama took too long to respond. Try again or use a smaller model.") from exc
+    def validate(data):
+        intent = data.get("intent")
+        confidence = data.get("self_reported_confidence")
+        reasoning = data.get("reasoning")
+        if intent not in allowed_intents:
+            raise ValueError(f"Unsupported intent: {intent!r}")
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+            raise ValueError("self_reported_confidence must be a number from 0 to 1.")
+        if not isinstance(reasoning, str):
+            raise ValueError("reasoning must be a string.")
 
-    if response.status_code == 404:
-        raise RuntimeError(
-            f"Ollama model '{model_name}' was not found. Install it with: ollama pull {model_name}"
-        )
-    if not response.ok:
-        raise RuntimeError(f"Ollama request failed ({response.status_code}): {response.text}")
-
-    try:
-        content = response.json()["message"]["content"]
-        import json
-
-        result = json.loads(content)
-        intent = result["intent"]
-        confidence = float(result["confidence"])
-        reasoning = str(result["reasoning"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError("Ollama returned an invalid classification result.") from exc
-
-    if intent not in allowed_intents or not 0.0 <= confidence <= 1.0:
-        raise RuntimeError("Ollama returned an intent or confidence outside the expected range.")
-    return IntentPrediction(intent, confidence, reasoning)
+    result = request_json(
+        [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": sentence.strip()},
+        ],
+        schema,
+        validate,
+        temperature=0,
+    )
+    if result.status != "ok":
+        return IntentPrediction(None, None, "", status="invalid", error=result.error)
+    data = result.data
+    return IntentPrediction(
+        intent=data["intent"],
+        self_reported_confidence=float(data["self_reported_confidence"]),
+        reasoning=data["reasoning"],
+    )

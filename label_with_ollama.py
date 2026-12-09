@@ -33,7 +33,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     with args.output.open("w", encoding="utf-8-sig", newline="") as stream:
-        fields = ["sentence", "intent", "confidence", "reasoning", "reviewed"]
+        fields = ["sentence", "intent", "self_reported_confidence", "reasoning", "status", "error", "reviewed"]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for index, row in enumerate(source_rows, start=1):
@@ -44,11 +44,16 @@ def main():
             writer.writerow({
                 "sentence": sentence,
                 "intent": prediction.intent,
-                "confidence": f"{prediction.confidence:.4f}",
+                "self_reported_confidence": (
+                    f"{prediction.self_reported_confidence:.4f}"
+                    if prediction.self_reported_confidence is not None else ""
+                ),
                 "reasoning": prediction.reasoning,
+                "status": prediction.status,
+                "error": prediction.error or "",
                 "reviewed": "false",
             })
-            print(f"[{index}/{len(source_rows)}] {prediction.intent} ({prediction.confidence:.2f})")
+            print(f"[{index}/{len(source_rows)}] {prediction.intent or prediction.status}")
 
     print(f"Saved labels for review: {args.output}")
     print("Review each intent in the CSV and set reviewed=true only for labels you accept.")
