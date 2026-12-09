@@ -1,2 +1,1 @@
-cài SDK Và thư viện đọc cấu hình .env
-Sử dụng con OpenAI API  để phân loại Tiếng anh thành intent và ra kết quả JSON
+The application now uses Ollama locally. Install Ollama, then run: ollama pull qwen3:8b

@@ -1,11 +1,11 @@
 # Lịch sử làm việc với dự án Intentify
 
-Cập nhật gần nhất: 17/11/2026
+Cập nhật gần nhất: 24/11/2026
 
 ## Mục tiêu dự án
 
 - Xây dựng ứng dụng Python/PyTorch phân loại intent du lịch, có giao diện Tkinter.
-- Hoàn thiện mô hình, huấn luyện và kiểm tra trước khi nối thêm OpenAI API.
+- Hoàn thiện mô hình local và dùng OpenAI cho phân loại ngữ nghĩa của đoạn văn dài.
 - Dùng một CSV hợp nhất làm dữ liệu chuẩn cho pipeline hiện tại.
 
 ## Các quyết định đã thống nhất
@@ -13,7 +13,7 @@ Cập nhật gần nhất: 17/11/2026
 - CSV chuẩn: `data/dataset/intents_8intent.csv`.
 - CSV này có 5.250 câu thuộc 7 intent: `book_flight`, `book_hotel`, `cancel_order`, `check_weather`, `get_directions`, `rent_car`, `travel_alert`. Tên file ghi “8intent” nhưng dữ liệu thực tế có 7 intent.
 - `train.py`, `train_enhanced.py` và `test.py` đọc CSV chuẩn. Huấn luyện, đánh giá và giao diện dùng checkpoint `model/intent_classifier.pth`.
-- `ui.py` hiện dự đoán bằng mô hình PyTorch cục bộ. `llm_client.py` là mô-đun OpenAI riêng, chưa được gọi từ giao diện. Không lưu API key trong lịch sử này.
+- CSV chuẩn và checkpoint PyTorch được giữ nguyên. UI dùng model local cho đầu vào tối đa 20 từ và định tuyến đoạn dài hơn sang OpenAI để hiểu ngữ nghĩa toàn đoạn. Không lưu API key trong lịch sử này.
 
 ## Kiểm tra và sửa lỗi đã thực hiện
 
@@ -24,6 +24,8 @@ Cập nhật gần nhất: 17/11/2026
 - Đánh giá mô hình: 1.042/1.050 câu validation đúng (99,24%), 8 câu sai, loss trung bình 0,0806.
 - Kiểm tra cú pháp các file Python thành công. Kiểm tra nạp checkpoint, dự đoán mẫu và xuất CSV batch thành công khi bỏ qua việc tạo cửa sổ Tk.
 - Chạy pipeline `train_all.py`: huấn luyện và đánh giá thành công; bước giao diện thất bại trong môi trường kiểm tra vì Python không tìm thấy Tcl/Tk `init.tcl`. Cần cài/sửa Python 3.11 có thành phần Tcl/Tk để mở cửa sổ thật.
+- Kiểm tra câu travel alert dài 85 từ: model local dự đoán nhầm `book_flight`; 59/85 từ không có trong vocab và đầu vào mặc định chỉ dùng 20 từ. Ngay cả khi truyền đủ 85 từ, model vẫn dự đoán `book_flight`.
+- Cập nhật `llm_client.py` với đủ 7 intent và prompt phân loại ý chính của toàn đoạn. Cập nhật `ui.py` để đoạn dài dùng OpenAI; tải `.txt` ở Analyze đọc toàn bộ file, Batch hỗ trợ câu mỗi dòng hoặc đoạn phân cách dòng trống. Không gọi API thật trong kiểm tra, nên cần API key hợp lệ và kết nối Internet để xác nhận tại máy người dùng.
 
 ## Dọn dữ liệu
 

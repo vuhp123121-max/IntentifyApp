@@ -22,7 +22,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from model import IntentClassifier
+from model import IntentClassifier, sentence_features
 
 # ----------------- CẤU HÌNH -----------------
 DATA_PATH = Path(__file__).parent / "data" / "dataset" / "intents_8intent.csv"
@@ -30,7 +30,7 @@ MODEL_SAVE_PATH = Path(__file__).parent / "model" / "intent_classifier.pth"
 VOCAB_SAVE_PATH = Path(__file__).parent / "model" / "vocab.json"
 
 EMBEDDING_DIM = 32          # Chiều của vector biểu diễn mỗi từ
-MAX_LEN = 20                # Độ dài tối đa của một câu (cắt/đệm đến 20 tokens)
+MAX_LEN = 256  # Up to 128 words plus adjacent word-pair features
 BATCH_SIZE = 8              # Có bao nhiêu câu mỗi lần cập nhật
 EPOCHS = 5                  # Số vòng lặp toàn bộ dữ liệu
 LEARNING_RATE = 0.001       # Tốc độ học
@@ -69,7 +69,7 @@ def build_vocab(rows, min_freq: int = 1):
     words = Counter()
     for row in rows:
         # bỏ ký tự xuống dòng, chia thành từ, chuyển chữ thường
-        words.update(row["sentence"].lower().replace("\n", "").split())
+        words.update(sentence_features(row["sentence"]))
 
     vocab = {"<PAD>": 0, "<UNK>": 1}
     for word, _ in words.most_common():
@@ -97,7 +97,7 @@ def encode_sentence(sentence: str, vocab: dict, max_len: int):
       - đệm số 0 (<PAD>) cho đủ max_len
       - từ không có trong vocab -> mã <UNK> (1)
     """
-    tokens = sentence.lower().replace("\n", "").split()[:max_len]
+    tokens = sentence_features(sentence)[:max_len]
     ids = []
     for token in tokens:
         ids.append(vocab.get(token, vocab["<UNK>"]))
@@ -187,7 +187,7 @@ def evaluate(model, loader, criterion, device):
             total_loss += loss.item() * labels.size(0)
             preds = outputs.argmax(dim=1)
             correct += (preds == labels).sum().item()
-            total += labels.size(0)
+            total += labels.size(0)C
     return total_loss / total, correct / total
 
 

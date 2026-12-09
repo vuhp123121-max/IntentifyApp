@@ -2,3 +2,5 @@
 __pycache__/
 .env
 .venv311/
+history.json
+history.tmp

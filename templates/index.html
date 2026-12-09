@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intentify · Phân loại intent</title>
+  <style>
+    :root{--navy:#14213d;--blue:#2855d9;--cyan:#16a6b5;--ink:#1d2939;--muted:#667085;--line:#dce3ed;--bg:#f3f6fb;--white:#fff;--pale:#edf3ff;--green:#138454;--red:#b42318}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Arial,sans-serif}
+    header{height:68px;background:var(--navy);color:white;display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100vw - 1180px)/2));gap:20px}
+    .brand{font-size:20px;font-weight:750;letter-spacing:.2px;white-space:nowrap}.brand span{color:#75e0e1}
+    nav{display:flex;gap:6px;overflow:auto}nav button{border:0;background:transparent;color:#c7d0df;padding:10px 13px;border-radius:9px;font:600 14px inherit;cursor:pointer;white-space:nowrap}nav button.active,nav button:hover{background:#263756;color:white}
+    main{max-width:1180px;margin:0 auto;padding:30px 24px 48px}.page-title{font-size:27px;line-height:1.2;margin:0 0 7px;color:var(--navy)}.sub{color:var(--muted);margin:0 0 22px}
+    .toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 18px}.toolbar label{font-size:13px;font-weight:650;color:#475467}.toolbar select{margin-left:7px}
+    select,input,textarea{font:inherit;color:var(--ink)}select{border:1px solid var(--line);border-radius:8px;background:white;padding:8px 10px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:white;border:1px solid var(--line);border-radius:15px;padding:20px;box-shadow:0 3px 14px #1d29390a}.card h2{font-size:17px;margin:0 0 13px;color:var(--navy)}
+    textarea{width:100%;min-height:230px;resize:vertical;border:1px solid #cbd5e1;border-radius:9px;padding:12px;line-height:1.55;background:#fff}textarea:focus,select:focus{outline:2px solid #a9bcff;outline-offset:1px}
+    .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px}.btn{border:1px solid var(--blue);background:white;color:var(--blue);padding:9px 14px;border-radius:8px;font-weight:650;cursor:pointer}.btn.primary{background:var(--blue);color:white}.btn:hover{filter:brightness(.96)}.btn:disabled{opacity:.55;cursor:wait}
+    .status{color:var(--muted);font-size:13px;min-height:21px}.result-box{margin-top:14px;padding:14px;border-radius:10px;background:var(--pale);border:1px solid #d9e5ff;min-height:80px}.intent{font-size:19px;font-weight:750;color:var(--navy)}.confidence{font-size:13px;color:var(--blue);font-weight:700;margin-left:7px}.reason{margin-top:6px;color:#475467}.hidden{display:none!important}
+    .file-input{max-width:100%;font-size:13px}.image-preview{width:100%;max-height:350px;object-fit:contain;background:#f6f8fb;border:1px dashed #bdc8d8;border-radius:10px;min-height:180px}.batch-results{margin-top:18px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:white}.batch-results table{width:100%;border-collapse:collapse;min-width:680px}.batch-results th,.batch-results td{text-align:left;padding:10px 12px;border-bottom:1px solid #edf0f5;vertical-align:top}.batch-results th{background:#f6f8fc;color:#475467;font-size:13px}.batch-results td:first-child{max-width:640px;white-space:pre-wrap}
+    .history-item{padding:14px 0;border-bottom:1px solid #edf0f5}.history-item:last-child{border-bottom:0}.history-item p{margin:5px 0;color:#475467;white-space:pre-wrap;overflow-wrap:anywhere}.pill{display:inline-block;background:var(--pale);color:var(--blue);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700}
+    .help-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.help-grid div{background:#f7f9fc;border:1px solid #e8edf4;border-radius:9px;padding:10px}.alert{color:var(--red)}.muted{color:var(--muted)}.toast{position:fixed;bottom:20px;right:20px;padding:12px 16px;background:var(--navy);color:white;border-radius:9px;box-shadow:0 4px 18px #0002;max-width:min(420px,90vw);z-index:5}
+    @media(max-width:780px){header{height:auto;align-items:flex-start;flex-direction:column;padding:15px 18px;gap:8px}nav{width:100%}main{padding:22px 16px 36px}.grid{grid-template-columns:1fr}.page-title{font-size:23px}.help-grid{grid-template-columns:1fr}.card{padding:16px}}
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand"><span>■</span> Intentify</div>
+  <nav aria-label="Điều hướng">
+    <button class="active" data-page="analyze">Analyze</button>
+    <button data-page="image">Image OCR</button>
+    <button data-page="batch">Batch</button>
+    <button data-page="history">History</button>
+    <button data-page="help">Help</button>
+  </nav>
+</header>
+<main>
+  <div class="toolbar">
+    <label>Ngôn ngữ đầu vào
+      <select id="input-language"><option>English</option><option>Tiếng Việt</option></select>
+    </label>
+    <label>Ngôn ngữ giải thích
+      <select id="output-language"><option>English</option><option>Tiếng Việt</option></select>
+    </label>
+    <span class="status" id="global-status" aria-live="polite"></span>
+  </div>
+
+  <section id="page-analyze" class="page">
+    <h1 class="page-title">Phân tích ý định</h1><p class="sub">Nhập một câu hoặc đoạn văn; hệ thống phân loại theo ý chính của toàn bộ nội dung.</p>
+    <div class="grid">
+      <article class="card"><h2>Nội dung đầu vào</h2>
+        <textarea id="analyze-text" placeholder="Ví dụ: Could you check whether I need a visa for Japan?"></textarea>
+        <div class="row"><button class="btn primary" id="analyze-button">Phân loại</button><button class="btn" id="clear-analyze">Xóa</button><span class="muted" id="analyze-status"></span></div>
+      </article>
+      <article class="card"><h2>Kết quả</h2><div id="analyze-result" class="result-box muted">Kết quả sẽ hiển thị tại đây.</div></article>
+    </div>
+  </section>
+
+  <section id="page-image" class="page hidden">
+    <h1 class="page-title">Đọc chữ trong ảnh</h1><p class="sub">Chọn ảnh, trích xuất chữ bằng OCR, rà soát hoặc sửa nội dung rồi phân loại.</p>
+    <div class="grid">
+      <article class="card"><h2>Ảnh đầu vào</h2><input class="file-input" id="image-file" type="file" accept="image/png,image/jpeg,image/bmp,image/tiff">
+        <div class="row"><button class="btn primary" id="ocr-button">Trích xuất chữ</button><span class="muted" id="ocr-status"></span></div>
+        <img class="image-preview hidden" id="image-preview" alt="Xem trước ảnh đã chọn">
+      </article>
+      <article class="card"><h2>Văn bản nhận dạng</h2><textarea id="ocr-text" placeholder="Chữ trích xuất sẽ hiện ở đây; bạn có thể chỉnh sửa trước khi phân loại."></textarea>
+        <div class="row"><button class="btn primary" id="classify-ocr-button">Phân loại văn bản</button></div>
+        <div id="image-result" class="result-box muted">Chưa có kết quả.</div>
+      </article>
+    </div>
+  </section>
+
+  <section id="page-batch" class="page hidden">
+    <h1 class="page-title">Phân loại hàng loạt</h1><p class="sub">Mỗi dòng là một đầu vào. Có thể tải TXT hoặc CSV có cột sentence.</p>
+    <article class="card"><h2>Danh sách câu</h2><textarea id="batch-text" placeholder="Paste one sentence per line..."></textarea>
+      <div class="row"><input class="file-input" id="batch-file" type="file" accept=".txt,.csv,text/plain,text/csv"><button class="btn primary" id="batch-button">Phân loại tất cả</button><button class="btn" id="download-batch">Tải CSV kết quả</button><span class="muted" id="batch-status"></span></div>
+    </article>
+    <div class="batch-results hidden" id="batch-results"></div>
+  </section>
+
+  <section id="page-history" class="page hidden">
+    <h1 class="page-title">Lịch sử</h1><p class="sub">Các kết quả được lưu cục bộ trong history.json của dự án.</p>
+    <article class="card"><div class="row" style="margin:0 0 8px"><button class="btn" id="refresh-history">Làm mới</button><button class="btn" id="clear-history">Xóa lịch sử</button></div><div id="history-list" class="muted">Đang tải lịch sử…</div></article>
+  </section>
+
+  <section id="page-help" class="page hidden">
+    <h1 class="page-title">Trợ giúp</h1><p class="sub">Ứng dụng chạy trên máy cục bộ và dùng Ollama để phân loại.</p>
+    <article class="card"><h2>12 intent được hỗ trợ</h2><div id="intent-list" class="help-grid"></div>
+      <h2 style="margin-top:22px">Cách hoạt động</h2><p>Analyze và Batch gửi văn bản đến Ollama tại localhost. Image OCR dùng RapidOCR/ONNX Runtime để đọc chữ trước; bạn có thể sửa văn bản OCR rồi mới phân loại. Checkpoint PyTorch được huấn luyện và đánh giá riêng.</p>
+      <p class="muted">Confidence là ước lượng của mô hình. UI gửi toàn bộ văn bản; giới hạn thực tế phụ thuộc context model Ollama. Tệp tải lên giới hạn 10 MB.</p>
+    </article>
+  </section>
+</main>
+<div id="toast" class="toast hidden" role="status"></div>
+<script>
+const intentDescriptions = {
+  book_flight:'Đặt chuyến bay mới',book_hotel:'Đặt khách sạn',cancel_order:'Hủy đơn hoặc đặt chỗ',
+  check_weather:'Hỏi thời tiết',get_directions:'Hỏi đường',rent_car:'Thuê xe',travel_alert:'Cảnh báo du lịch',
+  check_visa:'Yêu cầu visa và nhập cảnh',plan_trip:'Lập lịch trình chuyến đi',check_baggage:'Quy định hành lý',
+  modify_booking:'Thay đổi đặt chỗ hiện có',out_of_scope:'Ngoài phạm vi hỗ trợ'
+};
+let latestBatch = [];
+let toastTimer;
+const $ = id => document.getElementById(id);
+function toast(message){const box=$('toast');box.textContent=message;box.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.classList.add('hidden'),4500)}
+function lang(){return {input_language:$('input-language').value,output_language:$('output-language').value}}
+function setBusy(button,busy,label){button.disabled=busy;if(busy)button.dataset.old=button.textContent;button.textContent=busy?label:(button.dataset.old||button.textContent)}
+async function jsonRequest(url,options={}){const response=await fetch(url,options);let body={};try{body=await response.json()}catch{}if(!response.ok)throw new Error(body.error||`Yêu cầu thất bại (${response.status})`);return body}
+function showResult(target,result){const box=$(target);box.classList.remove('muted');box.innerHTML='';const title=document.createElement('div');title.className='intent';title.textContent=intentDescriptions[result.intent]||result.intent;const score=document.createElement('span');score.className='confidence';score.textContent=`${Math.round(result.confidence*100)}%`;title.append(score);const code=document.createElement('div');code.className='muted';code.textContent=result.intent;const reason=document.createElement('div');reason.className='reason';reason.textContent=result.reasoning||'';box.append(title,code,reason)}
+document.querySelectorAll('nav button').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===button));document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==`page-${button.dataset.page}`));if(button.dataset.page==='history')loadHistory()}));
+Object.entries(intentDescriptions).forEach(([name,description])=>{const row=document.createElement('div');const strong=document.createElement('strong');strong.textContent=name;const detail=document.createElement('span');detail.textContent=` — ${description}`;row.append(strong,detail);$('intent-list').append(row)});
+$('analyze-button').addEventListener('click',async()=>{const sentence=$('analyze-text').value.trim();if(!sentence)return toast('Nhập câu hoặc đoạn văn trước.');const button=$('analyze-button');setBusy(button,true,'Đang phân loại…');$('analyze-status').textContent='Đang gọi Ollama cục bộ…';try{const result=await jsonRequest('/api/classify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sentence,...lang()})});showResult('analyze-result',result);$('analyze-status').textContent='Hoàn tất'}catch(e){toast(e.message);$('analyze-status').textContent='Không phân loại được'}finally{setBusy(button,false)}});
+$('clear-analyze').addEventListener('click',()=>{$('analyze-text').value='';$('analyze-status').textContent='';$('analyze-result').textContent='Kết quả sẽ hiển thị tại đây.';$('analyze-result').classList.add('muted')});
+$('image-file').addEventListener('change',()=>{const file=$('image-file').files[0];if(!file)return;const preview=$('image-preview');if(preview.dataset.url)URL.revokeObjectURL(preview.dataset.url);preview.dataset.url=URL.createObjectURL(file);preview.src=preview.dataset.url;preview.classList.remove('hidden');$('ocr-status').textContent=file.name;$('ocr-text').value=''});
+$('ocr-button').addEventListener('click',async()=>{const file=$('image-file').files[0];if(!file)return toast('Chọn ảnh trước khi chạy OCR.');const button=$('ocr-button');setBusy(button,true,'Đang đọc ảnh…');$('ocr-status').textContent='OCR chạy cục bộ; lần đầu có thể tải model.';const form=new FormData();form.append('image',file);try{const result=await jsonRequest('/api/ocr',{method:'POST',body:form});$('ocr-text').value=result.text;$('ocr-status').textContent=`Đã trích xuất chữ từ ${result.filename}`}catch(e){toast(e.message);$('ocr-status').textContent='OCR thất bại'}finally{setBusy(button,false)}});
+$('classify-ocr-button').addEventListener('click',async()=>{const sentence=$('ocr-text').value.trim();if(!sentence)return toast('Chưa có văn bản để phân loại.');const button=$('classify-ocr-button');setBusy(button,true,'Đang phân loại…');try{const result=await jsonRequest('/api/classify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sentence,...lang()})});showResult('image-result',result)}catch(e){toast(e.message)}finally{setBusy(button,false)}});
+$('batch-button').addEventListener('click',async()=>{const file=$('batch-file').files[0];const text=$('batch-text').value.trim();if(!file&&!text)return toast('Paste câu hoặc chọn tệp TXT/CSV.');const button=$('batch-button');setBusy(button,true,'Đang xử lý…');$('batch-status').textContent='Đang gửi từng mục đến Ollama…';try{let result;if(file){const form=new FormData();form.append('file',file);form.append('input_language',$('input-language').value);form.append('output_language',$('output-language').value);result=await jsonRequest('/api/batch',{method:'POST',body:form})}else{result=await jsonRequest('/api/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,...lang()})})}latestBatch=result.results;renderBatch(latestBatch);$('batch-status').textContent=`Đã phân loại ${latestBatch.length} mục`}catch(e){toast(e.message);$('batch-status').textContent='Batch thất bại'}finally{setBusy(button,false)}});
+function renderBatch(rows){const root=$('batch-results');root.classList.remove('hidden');root.innerHTML='';const table=document.createElement('table');table.innerHTML='<thead><tr><th>#</th><th>Văn bản</th><th>Intent</th><th>Confidence</th><th>Giải thích</th></tr></thead>';const body=document.createElement('tbody');rows.forEach((r,i)=>{const tr=document.createElement('tr');[i+1,r.sentence,r.intent,`${Math.round(r.confidence*100)}%`,r.reasoning||''].forEach(value=>{const td=document.createElement('td');td.textContent=value;tr.append(td)});body.append(tr)});table.append(body);root.append(table)}
+$('download-batch').addEventListener('click',()=>{if(!latestBatch.length)return toast('Chưa có kết quả batch để tải.');const escape=v=>'"'+String(v??'').replaceAll('"','""')+'"';const csv=['sentence,intent,confidence,source,reasoning',...latestBatch.map(r=>[r.sentence,r.intent,r.confidence,r.source,r.reasoning].map(escape).join(','))].join('\r\n');const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));link.download='intentify_results.csv';link.click();URL.revokeObjectURL(link.href)});
+async function loadHistory(){const root=$('history-list');root.textContent='Đang tải…';try{const data=await jsonRequest('/api/history');root.innerHTML='';if(!data.items.length){root.textContent='Chưa có kết quả lưu.';root.classList.add('muted');return}root.classList.remove('muted');data.items.forEach(item=>{const card=document.createElement('div');card.className='history-item';const pill=document.createElement('span');pill.className='pill';pill.textContent=`${item.intent} · ${Math.round((item.confidence||0)*100)}%`;const text=document.createElement('p');text.textContent=item.sentence;const reason=document.createElement('small');reason.className='muted';reason.textContent=`${item.source||'Ollama (local)'}${item.reasoning?' · '+item.reasoning:''}`;card.append(pill,text,reason);root.append(card)})}catch(e){root.textContent=e.message}}
+$('refresh-history').addEventListener('click',loadHistory);$('clear-history').addEventListener('click',async()=>{if(!confirm('Xóa toàn bộ lịch sử đã lưu?'))return;try{await jsonRequest('/api/history',{method:'DELETE'});loadHistory()}catch(e){toast(e.message)}});
+</script>
+</body>
+</html>

@@ -1,30 +1,37 @@
-"""Classify a sentence with the OpenAI API."""
+"""Classify travel intents with a local Ollama model."""
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
+import requests
 from dotenv import load_dotenv
-from openai import OpenAI
-from pydantic import BaseModel, Field
 
 
-# Load the project-level .env, even when the app is started from another folder.
-load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+DEFAULT_HOST = "http://localhost:11434"
+DEFAULT_MODEL = "qwen3:8b"
 
-MODEL_NAME = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-
-IntentName = Literal[
+INTENTS = (
     "book_flight",
+    "book_hotel",
     "cancel_order",
     "check_weather",
+    "get_directions",
+    "rent_car",
+    "travel_alert",
+    "check_visa",
+    "plan_trip",
+    "check_baggage",
+    "modify_booking",
     "out_of_scope",
-]
+)
 
 
-class IntentPrediction(BaseModel):
-    intent: IntentName
-    confidence: float = Field(ge=0.0, le=1.0)
+@dataclass
+class IntentPrediction:
+    intent: str
+    confidence: float
     reasoning: str
 
 
@@ -37,32 +44,89 @@ def classify_intent(
     if not sentence.strip():
         raise ValueError("The input sentence cannot be empty.")
 
-    client = OpenAI()
-    response = client.chat.completions.parse(
-        model=MODEL_NAME,
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Classify the user's sentence into exactly one intent. "
-                    "The input language is "
-                    f"{input_language}. Supported intents: book_flight means booking a flight; "
-                    "cancel_order means cancelling an order; check_weather means asking about "
-                    "weather. Use out_of_scope when none clearly applies or the request is "
-                    "ambiguous. Return a confidence estimate from 0 to 1 and a brief "
-                    f"explanation written in {output_language}. Do not include private "
-                    "chain-of-thought; give only a short reason based on the request."
-                ),
-            },
-            {"role": "user", "content": sentence.strip()},
-        ],
-        response_format=IntentPrediction,
+    # Reload configuration on each request so model/host changes take effect.
+    load_dotenv(ENV_PATH, override=True)
+    host = os.getenv("OLLAMA_HOST", DEFAULT_HOST).rstrip("/")
+    model_name = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
+
+    system_prompt = (
+        "Classify the user's complete text into exactly one primary intent. "
+        "For a paragraph, infer its main purpose from the whole passage; do not classify "
+        "only by a mentioned keyword. The input language is "
+        f"{input_language}. Supported intents: "
+        "book_flight means searching for, comparing, or making a new flight booking; "
+        "book_hotel means searching for or booking lodging; "
+        "cancel_order means cancelling an existing booking or order; "
+        "check_weather means asking about weather conditions or forecasts; "
+        "get_directions means asking for a route or navigation; "
+        "rent_car means renting a car or other vehicle; "
+        "travel_alert means travel warnings, advisories, safety risks, disruptions, "
+        "or official information that helps travelers stay safe. A passage explaining "
+        "why travel alerts matter belongs to travel_alert even if it mentions weather "
+        "as an example. check_visa means asking about visa or entry-permit requirements, "
+        "eligibility, documents, or application steps; it is about entry permission, "
+        "not planning places to visit. plan_trip means creating or adjusting an itinerary, "
+        "choosing activities, destinations, or a travel schedule; use get_directions for "
+        "navigation to a specific place. check_baggage means asking about luggage allowance, "
+        "bag size or weight, carry-on rules, or baggage fees. modify_booking means changing "
+        "an existing reservation's date, time, passenger details, seat, or other booking "
+        "details; use cancel_order when the user wants to cancel it. Use out_of_scope when "
+        "no supported travel intent is the main "
+        "purpose or the text is ambiguous. Return a confidence estimate from 0 to 1 "
+        f"and a brief explanation written in {output_language}. Do not provide private "
+        "chain-of-thought; give only a short reason based on the request."
     )
+    schema = {
+        "type": "object",
+        "properties": {
+            "intent": {"type": "string", "enum": list(INTENTS)},
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "reasoning": {"type": "string"},
+        },
+        "required": ["intent", "confidence", "reasoning"],
+    }
 
-    message = response.choices[0].message
-    if message.refusal:
-        raise RuntimeError("The model declined to classify this sentence.")
-    if message.parsed is None:
-        raise RuntimeError("The model did not return a valid intent result.")
+    try:
+        response = requests.post(
+            f"{host}/api/chat",
+            json={
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": sentence.strip()},
+                ],
+                "format": schema,
+                "stream": False,
+                "options": {"temperature": 0},
+            },
+            timeout=180,
+        )
+    except requests.ConnectionError as exc:
+        raise RuntimeError(
+            "Cannot connect to Ollama at " + host + ". Start Ollama and ensure the model "
+            + model_name + " is installed (run: ollama pull " + model_name + ")."
+        ) from exc
+    except requests.Timeout as exc:
+        raise RuntimeError("Ollama took too long to respond. Try again or use a smaller model.") from exc
 
-    return message.parsed
+    if response.status_code == 404:
+        raise RuntimeError(
+            f"Ollama model '{model_name}' was not found. Install it with: ollama pull {model_name}"
+        )
+    if not response.ok:
+        raise RuntimeError(f"Ollama request failed ({response.status_code}): {response.text}")
+
+    try:
+        content = response.json()["message"]["content"]
+        import json
+
+        result = json.loads(content)
+        intent = result["intent"]
+        confidence = float(result["confidence"])
+        reasoning = str(result["reasoning"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("Ollama returned an invalid classification result.") from exc
+
+    if intent not in INTENTS or not 0.0 <= confidence <= 1.0:
+        raise RuntimeError("Ollama returned an intent or confidence outside the expected range.")
+    return IntentPrediction(intent, confidence, reasoning)

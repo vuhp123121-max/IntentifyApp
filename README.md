@@ -1,11 +1,12 @@
 # Intentify — Nhận diện intent du lịch bằng PyTorch
 
-**Intentify** là ứng dụng Tkinter phân loại câu tiếng Anh vào 7 intent:
+**Intentify** là ứng dụng web chạy trên máy cục bộ, phân loại yêu cầu du lịch thành 12 intent:
 
 - `book_flight`, `book_hotel`, `cancel_order`, `check_weather`
 - `get_directions`, `rent_car`, `travel_alert`
+- `check_visa`, `plan_trip`, `check_baggage`, `modify_booking`, `out_of_scope`
 
-Dự án được xây dựng bằng **Python + PyTorch + Tkinter**, với mục đích học sâu hiểu cách xây dựng pipeline hoàn chỉnh: từ dữ liệu gốc → tiền xử lý → xây vocab → huấn luyện mô hình → đánh giá → giao diện người dùng → dự đoán thực thời gian.
+Dự án dùng **Python, Flask, Ollama, PyTorch và RapidOCR**. UI chạy tại `http://127.0.0.1:5000`; pipeline PyTorch được dùng riêng để huấn luyện và đánh giá.
 
 ---
 
@@ -16,11 +17,12 @@ Intentify/
 ├── model.py              # Mô hình IntentClassifier (PyTorch)
 ├── train.py              # Huấn luyện, đánh giá, lưu mô hình
 ├── test.py               # Đánh giá mô hình đã lưu
-├── ui.py                 # Giao diện Tkinter (giao diện người dùng)
-├── llm_client.py         # Client OpenAI độc lập (chưa nối vào giao diện)
+├── ui.py                 # Web server Flask chạy trên localhost
+├── templates/index.html  # Giao diện web
+├── llm_client.py         # Ollama client dùng bởi UI
 ├── data/
 │   └── dataset/
-│       ├── intents_8intent.csv # Dataset huấn luyện chuẩn: 5.250 câu, 7 intent
+|   |-- intents_8intent.csv # Dataset chuẩn: 29.962 câu, 12 intent
 │       ├── intents.csv         # Dataset gốc nhỏ: 39 câu, 3 intent
 │       ├── intents_enhanced.csv # Nguồn dữ liệu trung gian
 │       └── intents_addition.csv # Nguồn bổ sung 4 intent du lịch
@@ -35,11 +37,12 @@ Intentify/
 
 ## 2. Tính năng
 
-- **Phân loại intent**: Nhận câu tiếng Anh, trả về một trong 7 intent kèm confidence từ softmax.
-- **Giao diện Tkinter**: Giao diện đồ họa thân thiện, có 4 tab (Analyze, Batch, History, Help).
-- **Mã hóa câu**: Chuyển câu → list ids bằng từ điển đã lưu, cắt/đệm đến `MAX_LEN = 20`.
-- **Evaluation**: Tập validation chiếm 20% (1.050 câu); có thể đánh giá cả 5.250 câu bằng `--full`.
-- **OpenAI API**: `llm_client.py` hiện là mô-đun riêng; giao diện chưa gọi mô-đun này.
+- **Intent classification**: Analyze and Batch use a local Ollama model for every input, including long passages.
+- **Giao diện web localhost**: Analyze, Image OCR, Batch, History và Help.
+- **OCR ảnh**: Chọn ảnh, trích xuất chữ cục bộ bằng RapidOCR, sửa lại văn bản rồi phân loại.
+- **Text encoding**: The UI sends the complete text to the API; local PyTorch scripts remain available for training and evaluation.
+- **Evaluation**: `test.py --expanded --expanded-split test` evaluates the 2,500 held-out examples for the five new intents.
+- **Ollama**: UI classification uses a downloaded local model; no API key is required.
 - **Batch check**: Xử lý nhiều câu cùng lúc, xuất kết quả dưới dạng bảng.
 
 ---
@@ -48,9 +51,8 @@ Intentify/
 
 - **Python**: 3.11 (khuyên dùng môi trường ảo `.venv311`)
 - **PyTorch**: 2.14.1+cpu (hoặc bản mới hơn)
-- **Thư viện phụ**: `torch`, `torchvision`, `numpy`, `pandas`, `tkinter`
-- **Hệ điều hành**: Windows (do dùng `tkinter` GUI)
-- **Thư viện `tkinter`**: Cần cài `python3-tk` trên Linux, trên Windows đã có sẵn.
+- **Thư viện phụ**: `Flask`, `torch`, `torchvision`, `Pillow`, `rapidocr`, `onnxruntime`
+- **Ollama**: Cần chạy Ollama cục bộ và tải model cấu hình trong `.env` (mặc định `qwen3:8b`).
 
 > Lưu ý: Thư viện `torch` chỉ cần bản CPU (không cần GPU) vì mô hình đã được huấn luyện và dự đoán trên CPU.
 
@@ -87,6 +89,30 @@ python -c "import pandas; print(pandas.__version__  # 2.x
 
 ---
 
+### 4.3 Chạy lại toàn bộ hệ thống
+
+Mở PowerShell tại thư mục gốc dự án. Lệnh này huấn luyện mô hình, đánh giá test split rồi khởi động web server:
+
+```powershell
+.\.venv311\Scripts\python.exe -X utf8 train_all.py
+```
+
+Sau khi server khởi động, mở `http://127.0.0.1:5000` trong trình duyệt. Nhấn `Ctrl+C` trong PowerShell để dừng server.
+
+Để chỉ khởi động giao diện web bằng checkpoint đã có, không huấn luyện lại:
+
+```powershell
+.\.venv311\Scripts\python.exe -X utf8 ui.py
+```
+
+Để chỉ đánh giá checkpoint hiện tại:
+
+```powershell
+.\.venv311\Scripts\python.exe -X utf8 test.py
+```
+
+Tệp tải lên giới hạn 10 MB. Ở lần OCR đầu tiên, RapidOCR có thể cần tải các model nhận dạng chữ.
+
 ## 5. Cấu trúc dữ liệu
 
 Các file nguồn bên dưới được giữ để tra cứu và tái tạo dữ liệu; pipeline hiện tại chỉ đọc `intents_8intent.csv`.
@@ -115,7 +141,7 @@ Dữ liệu bổ sung cho 4 intents du lịch, tổng **1,867 câu**:
 - travel_alert: 467 câu
 
 ### 5.4 `data/dataset/intents_8intent.csv` (gộp)
-Gộp `intents_enhanced.csv` + `intents_addition.csv` = **5,250 câu**, 7 intents được dùng để train model enhanced.
+The consolidated dataset currently contains 4,962 sentences across the 7 supported intents after cleanup and expansion.
 
 ### 5.5 Dataset augmentation (tùy chọn)
 
@@ -180,10 +206,10 @@ What is weather in Da Nang,check_weather
 
 ## 6. Huấn luyện mô hình (train.py)
 
-Dataset chuẩn dùng chung là `data/dataset/intents_8intent.csv` (5.250 câu, 7 intent). Cả `train.py` và `train_enhanced.py` đọc file này và ghi chung checkpoint `model/intent_classifier.pth`. Dùng `train_enhanced.py` cho cấu hình 20 epoch; `train.py` là cấu hình cơ bản 5 epoch.
+The canonical dataset is `data/dataset/intents_8intent.csv` (4,962 sentences, 7 intents). Both training scripts use this file and save to `model/intent_classifier.pth`; use `train_enhanced.py` for 20 epochs.
 
 ```bash
-.venv311\Scripts\python.exe train_enhanced.py
+.venv311\Scripts\python.exe -X utf8 train_enhanced.py
 ```
 
 ### Tham số (có thể chỉnh trong file)
@@ -191,10 +217,10 @@ Dataset chuẩn dùng chung là `data/dataset/intents_8intent.csv` (5.250 câu, 
 | Thuật toán         | Giá trị mặc định | Ghi chú                            |
 | ------------------ | ---------------- | ---------------------------------- |
 | `EMBEDDING_DIM`    | 32               | Chiều vector biểu diễn từ          |
-| `MAX_LEN`          | 20               | Độ dài tối đa câu (cắt/đệm)        |
-| `BATCH_SIZE`       | 8                | Số câu mỗi lần update              |
-| `EPOCHS`           | 5                | Số vòng round                      |
-| `LEARNING_RATE`    | 0.001            | Tốc độ học                         |
+| `MAX_LEN`          | 256              | Feature length; supports up to 128 input words |
+| `BATCH_SIZE`       | 32               | Số câu mỗi batch                   |
+| `EPOCHS`           | 20               | Số vòng huấn luyện                 |
+| `LEARNING_RATE`    | 0.0005           | Tốc độ học                         |
 | `VALIDATION_SPLIT` | 0.2              | Tỷ lệ tập kiểm thử (20%)           |
 | `SEED`             | 42               | Mã random, để kết quả lặp lại được |
 
@@ -209,51 +235,52 @@ Dataset chuẩn dùng chung là `data/dataset/intents_8intent.csv` (5.250 câu, 
 ## 7. Đánh giá mô hình (test.py)
 
 ```bash
-# Kiểm tra trên tập validation (20%, khoảng 1.050 câu)
-.venv311/Scripts/python.exe test.py
+# Evaluate all 4,962 rows (default)
+.venv311/Scripts/python.exe -X utf8 test.py
 
-# Hoặc kiểm tra trên toàn bộ 5.250 câu
-.venv311/Scripts/python.exe test.py --full
+# Evaluate only the validation split (20%, 993 rows)
+.venv311/Scripts/python.exe -X utf8 test.py --validation
 ```
 
 ### Kết quả mẫu (model 7 intents)
 
 ```text
-Epoch 20/20 — Train Loss: 0.0738 — Val Loss: 0.0805 — Val Accuracy: 99.24%
-Validation: 99.24% (1,042/1,050)
+Epoch 20/20 - Train Loss: 0.1830 - Val Loss: 0.1943 - Val Accuracy: 97.48%
+Validation: 97.48% (968/993)
 ```
+
+### Full dataset evaluation (`test.py --full`)
+
+Run on the current checkpoint and all 4,962 rows in `intents_8intent.csv`:
+
+```text
+Device: CPU
+Correct: 4,907 / 4,962
+Incorrect: 55 / 4,962
+Accuracy: 98.89%
+Average loss: 0.1320
+Exit code: 0
+```
+
+This is a full-dataset evaluation of the local PyTorch checkpoint. Since the evaluated rows may also have been used for training, this score does not measure performance on unseen data. The UI uses Ollama, so this result does not evaluate the UI's Ollama predictions.
 
 > **Lưu ý**: Đây là kết quả trên validation được tách ngẫu nhiên từ dữ liệu tổng hợp; các câu mẫu gần nhau có thể khiến kết quả cao hơn khả năng tổng quát hóa trên câu mới.
 
 ---
 
-## 8. Giao diện người dùng (ui.py)
+## 8. Giao diện web (ui.py)
 
 ```bash
-.venv311\Scripts\python.exe ui.py
+.venv311\Scripts\python.exe -X utf8 ui.py
 ```
 
-### Cách sử dụng
-
-1. **Analyze** (Thao tác 1 lớp)
-   - Nhập câu tiếng Anh vào ô văn bản hoặc tải một file `.txt` / `.csv`.
-   - Nhấn `Find the intent` để nhận nhãn intent và confidence từ model cục bộ.
-
-2. **Batch** (Xử lý nhiều câu)
-   - Tải file `.txt` / `.csv`, hoặc dán danh sách câu một lần.
-   - Nhấn `Find the intents` để nhận kết quả nhiều dòng dưới dạng bảng.
-
-3. **History** / **Help** — Lịch sử chỉ được giữ trong phiên hiện tại; Help mô tả các intent và cách dùng.
-
-### Cách lưu lại và tải lại mô hình
-
-Trong `ui.py`:
-
-- Model đã được lưu sẵn ở `model/intent_classifier.pth`
-- Từ điển (vocab) đã lưu ở `model/vocab.json`
-- Khi khởi động app, `IntentifyApp.__init__` tự động gọi `self._load_model()` để load.
+Giao diện chạy tại `http://127.0.0.1:5000`, gồm Analyze, Image OCR, Batch, History và Help. Kết quả được lưu trong `history.json`; phân loại trong UI đi qua Ollama cục bộ. Checkpoint PyTorch không được UI gọi trực tiếp.
 
 ---
+
+### Persistent history
+
+Analyze and Batch results are automatically saved to `history.json` in the project folder and loaded when the app starts. The file is excluded from Git because it contains input text and predictions.
 
 ## 9. Kiến trúc mô hình (model.py)
 
@@ -295,7 +322,7 @@ Câu: "Book me a flight..."
   ↓
 Mã hóa → list ids (ví dụ: [3, 5, 7, 2, ...])
   ↓
-Embedding layer → (batch, 20, 32)
+Embedding layer -> (batch, 256, 32)
   ↓
 Mask → sóng từ khác <PAD> (0)
   ↓
@@ -310,17 +337,28 @@ argmax → vị trí intent trong danh sách nhãn đã lưu cùng checkpoint
 
 ---
 
-## 10. OpenAI API (`llm_client.py`)
+## Install Ollama
 
-`llm_client.py` là client riêng, dùng OpenAI SDK và phản hồi theo schema `intent`, `confidence`, `reasoning`. Hiện `ui.py` chưa gọi client này; giao diện đang dùng model PyTorch cục bộ. Vì vậy, OpenAI API không nằm trong luồng chạy mặc định.
+1. Install Ollama for Windows from https://ollama.com/download.
+2. Open PowerShell and download the default model:
 
-API key được đọc từ `.env` qua `python-dotenv`. Không ghi key vào mã nguồn hoặc chia sẻ key trong ảnh chụp màn hình.
+```powershell
+ollama pull qwen3:8b
+```
+
+3. Keep Ollama running and start the app as usual. If the computer has limited memory, download a smaller model and set its name in `.env`, for example `OLLAMA_MODEL=qwen3:4b`. The optional host setting is `OLLAMA_HOST=http://localhost:11434`.
+
+## 10. Ollama local model (`llm_client.py`)
+
+Analyze and Batch use `llm_client.py` to send each sentence or passage to the Ollama service on this computer. The UI does not use the local PyTorch checkpoint. No API key is needed. Internet access is needed only to download Ollama and the model.
+
+In Analyze, the full `.txt` content is sent as one Ollama request. In Batch, each sentence or paragraph is sent as a separate request to the local Ollama service. The training CSV remains for the PyTorch training and evaluation scripts.
 
 ---
 
 ## 11. Cách mở & chạy file `.txt` / `.csv`
 
-File `.txt` chỉ lưu ý: file CSV (dữ liệu huấn luyện) nên có header, file `.txt` chỉ chứa câu text (mỗi dòng một câu).
+Analyze sends the full `.txt` content as one request. Batch sends each sentence or paragraph as a separate request to the local Ollama service. The training CSV is used only by the local PyTorch training and evaluation scripts.
 
 ```python
 # Ví dụ đọc dữ liệu từ file CSV trong train.py
@@ -338,7 +376,7 @@ Cập nhật trực tiếp các biến trong `train.py`:
 
 ```python
 EMBEDDING_DIM = 32
-MAX_LEN = 20
+MAX_LEN = 256
 BATCH_SIZE = 8
 EPOCHS = 5
 LEARNING_RATE = 0.001
@@ -358,7 +396,7 @@ SEED = 42
 
 ## 13. Lưu ý bảo mật
 
-- **Không lưu JSON trên môi trường production**: Nếu dùng `llm_client.py` với `OPENAI_API_KEY` thì luôn đặt trong `.env` (đã được `.gitignore` và không được commit).
+- **Ollama settings**: Optional `OLLAMA_HOST` and `OLLAMA_MODEL` values can be set in `.env`; the defaults are `http://localhost:11434` and `qwen3:8b`. No API key is needed.
 - **Giữ nguyên cấu trúc `model/`**: Không chỉnh sửa trước khi kiểm tra (có thể gây mất tương thích).
 - **Có thể đọc cliff nhật ký**: Không vượt quá phạm vi được cho phép.
 
@@ -372,5 +410,5 @@ SEED = 42
 
 ---
 
-> **Project**: Intentify — English intent recognition using PyTorch + Tkinter UI.
+> **Project**: Intentify — English travel-intent recognition using a local web UI, Ollama and PyTorch.
 > **Maintained**: 2026-10-24

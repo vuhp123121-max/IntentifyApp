@@ -1,4 +1,4 @@
-# Ngưỡng phát: huấn luyện + test + UI
+# Ngưỡng phát: huấn luyện + test + web UI localhost
 # Chạy: .venv311/Scripts/python.exe train_all.py
 
 import subprocess
@@ -56,7 +56,7 @@ def main():
     if not run_step(
         "TRAIN_MODEL",
         [*PYTHON_COMMAND, "train_enhanced.py"],
-        "Huấn luyện mô hình 7 intent từ CSV chuẩn (5.250 câu).",
+        "Huấn luyện mô hình 12 intent từ CSV chuẩn, giữ riêng các split validation và test.",
     ):
         print("❌ Train thất bại, dừng!")
         sys.exit(1)
@@ -64,8 +64,8 @@ def main():
     # 2. Test model
     if not run_step(
         "TEST_MODEL",
-        [*PYTHON_COMMAND, "test.py"],
-        "Đánh giá mô hình trên tập validation (20% dữ liệu).",
+        [*PYTHON_COMMAND, "test.py", "--expanded", "--expanded-split", "test"],
+        "Đánh giá 2.500 câu intent mới chưa dùng trong huấn luyện.",
     ):
         print("❌ Đánh giá thất bại, dừng trước khi mở giao diện.")
         sys.exit(1)
@@ -73,8 +73,8 @@ def main():
     # 3. Run UI
     print("=" * 60)
     print("▶ BƯỚC: RUN_UI")
-    print("   Mở giao diệnTkinter...")
-    print("   (Nhấn Ctrl+C để thoát)")
+    print("   Web UI chạy tại http://127.0.0.1:5000")
+    print("   Mở địa chỉ trên trong trình duyệt; nhấn Ctrl+C để dừng server.")
     print("-" * 60)
 
     try:
