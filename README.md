@@ -206,7 +206,9 @@ What is weather in Da Nang,check_weather
 
 ## 6. Huấn luyện mô hình (train.py)
 
-The canonical dataset is `data/dataset/intents_8intent.csv` (4,962 sentences, 7 intents). Both training scripts use this file and save to `model/intent_classifier.pth`; use `train_enhanced.py` for 20 epochs.
+The PyTorch training scripts remain available. To train the UI's TF-IDF + Logistic Regression classifier, run `python train_tfidf.py`; the checkpoint is saved to `model/intent_tfidf.joblib`.
+
+For Ollama-assisted labeling, provide `unlabeled_sentences.csv` with a `sentence` column and run `python label_with_ollama.py`. Review `data/annotations/intents_ollama_labeled.csv` and mark accepted rows `reviewed=true`. `train_tfidf.py` adds only reviewed labels to the training split and leaves the canonical validation rows out of training.
 
 ```bash
 .venv311\Scripts\python.exe -X utf8 train_enhanced.py
@@ -350,7 +352,7 @@ ollama pull qwen3:8b
 
 ## 10. Ollama local model (`llm_client.py`)
 
-Analyze and Batch use `llm_client.py` to send each sentence or passage to the Ollama service on this computer. The UI does not use the local PyTorch checkpoint. No API key is needed. Internet access is needed only to download Ollama and the model.
+Analyze and Batch use the trained local TF-IDF + Logistic Regression checkpoint when `model/intent_tfidf.joblib` exists. Set `INTENT_BACKEND=ollama` in `.env` to use the configured Ollama model instead. If the TF-IDF checkpoint is missing, the UI falls back to Ollama. No API key is needed for Ollama.
 
 In Analyze, the full `.txt` content is sent as one Ollama request. In Batch, each sentence or paragraph is sent as a separate request to the local Ollama service. The training CSV remains for the PyTorch training and evaluation scripts.
 

@@ -39,10 +39,16 @@ def classify_intent(
     sentence: str,
     input_language: str = "English",
     output_language: str = "English",
+    allowed_intents=None,
+    suggested_intent: str | None = None,
+    suggested_confidence: float | None = None,
 ) -> IntentPrediction:
     """Return an intent, a model-estimated confidence, and a short explanation."""
     if not sentence.strip():
         raise ValueError("The input sentence cannot be empty.")
+    allowed_intents = tuple(allowed_intents or INTENTS)
+    if not allowed_intents:
+        raise ValueError("At least one allowed intent must be provided.")
 
     # Reload configuration on each request so model/host changes take effect.
     load_dotenv(ENV_PATH, override=True)
@@ -72,14 +78,21 @@ def classify_intent(
         "an existing reservation's date, time, passenger details, seat, or other booking "
         "details; use cancel_order when the user wants to cancel it. Use out_of_scope when "
         "no supported travel intent is the main "
-        "purpose or the text is ambiguous. Return a confidence estimate from 0 to 1 "
+        "purpose or the text is ambiguous. Choose only from these dataset labels: "
+        f"{', '.join(allowed_intents)}. Return a confidence estimate from 0 to 1 "
         f"and a brief explanation written in {output_language}. Do not provide private "
         "chain-of-thought; give only a short reason based on the request."
     )
+    if suggested_intent is not None:
+        system_prompt += (
+            f" A TF-IDF classifier predicted '{suggested_intent}' with confidence "
+            f"{float(suggested_confidence or 0):.4f}. Independently review the full text; "
+            "you may agree or choose a different allowed label."
+        )
     schema = {
         "type": "object",
         "properties": {
-            "intent": {"type": "string", "enum": list(INTENTS)},
+            "intent": {"type": "string", "enum": list(allowed_intents)},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
             "reasoning": {"type": "string"},
         },
@@ -127,6 +140,6 @@ def classify_intent(
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("Ollama returned an invalid classification result.") from exc
 
-    if intent not in INTENTS or not 0.0 <= confidence <= 1.0:
+    if intent not in allowed_intents or not 0.0 <= confidence <= 1.0:
         raise RuntimeError("Ollama returned an intent or confidence outside the expected range.")
     return IntentPrediction(intent, confidence, reasoning)

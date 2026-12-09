@@ -1,0 +1,108 @@
+{
+  "accuracy": 0.9986651092941765,
+  "macro_f1": 0.9954184506881999,
+  "train_seconds": 2.350317799980985,
+  "train_count": 23969,
+  "validation_count": 5993,
+  "intents": [
+    "book_flight",
+    "book_hotel",
+    "cancel_order",
+    "check_baggage",
+    "check_visa",
+    "check_weather",
+    "get_directions",
+    "modify_booking",
+    "out_of_scope",
+    "plan_trip",
+    "rent_car",
+    "travel_alert"
+  ],
+  "classification_report": {
+    "book_flight": {
+      "precision": 0.9850746268656716,
+      "recall": 0.9924812030075187,
+      "f1-score": 0.9887640449438202,
+      "support": 133.0
+    },
+    "book_hotel": {
+      "precision": 0.9856115107913669,
+      "recall": 0.9785714285714285,
+      "f1-score": 0.982078853046595,
+      "support": 140.0
+    },
+    "cancel_order": {
+      "precision": 0.9923664122137404,
+      "recall": 0.9774436090225563,
+      "f1-score": 0.9848484848484849,
+      "support": 133.0
+    },
+    "check_baggage": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1000.0
+    },
+    "check_visa": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1000.0
+    },
+    "check_weather": {
+      "precision": 0.9932885906040269,
+      "recall": 1.0,
+      "f1-score": 0.9966329966329966,
+      "support": 148.0
+    },
+    "get_directions": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 146.0
+    },
+    "modify_booking": {
+      "precision": 1.0,
+      "recall": 0.999,
+      "f1-score": 0.9994997498749375,
+      "support": 1000.0
+    },
+    "out_of_scope": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1000.0
+    },
+    "plan_trip": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1000.0
+    },
+    "rent_car": {
+      "precision": 0.9864864864864865,
+      "recall": 1.0,
+      "f1-score": 0.9931972789115646,
+      "support": 146.0
+    },
+    "travel_alert": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 147.0
+    },
+    "accuracy": 0.9986651092941765,
+    "macro avg": {
+      "precision": 0.9952356355801076,
+      "recall": 0.995624686716792,
+      "f1-score": 0.9954184506881999,
+      "support": 5993.0
+    },
+    "weighted avg": {
+      "precision": 0.998668281018651,
+      "recall": 0.9986651092941765,
+      "f1-score": 0.9986633976283346,
+      "support": 5993.0
+    }
+  }
+}

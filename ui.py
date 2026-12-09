@@ -9,12 +9,14 @@ import os
 import re
 import tempfile
 import threading
+import logging
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from llm_client import INTENTS, classify_intent
+from tfidf_intent import TfidfIntentClassifier
 
 ROOT = Path(__file__).resolve().parent
 HISTORY_PATH = ROOT / "history.json"
@@ -28,6 +30,18 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES + 1024 * 1024
 _history_lock = threading.Lock()
 _ocr_lock = threading.Lock()
 _ocr_engine = None
+_intent_model = None
+LOGGER = logging.getLogger(__name__)
+
+
+def _load_intent_model():
+    """Load the trained local TF-IDF model once per UI process."""
+    global _intent_model
+    if _intent_model is None:
+        model_path = ROOT / "model" / "intent_tfidf.joblib"
+        if model_path.exists():
+            _intent_model = TfidfIntentClassifier.load(model_path)
+    return _intent_model
 
 
 def _load_history() -> list[dict]:
@@ -57,6 +71,43 @@ def _language(value: str | None, default: str) -> str:
 
 
 def _classify(sentence: str, input_language: str, output_language: str) -> dict:
+    model = _load_intent_model()
+    backend = os.getenv("INTENT_BACKEND", "tfidf").strip().lower()
+    if model is not None and backend != "ollama":
+        prediction = model.predict(sentence)
+        threshold = float(os.getenv("OLLAMA_REVIEW_THRESHOLD", "0.70"))
+        result = {
+            "sentence": sentence,
+            "intent": prediction["intent"],
+            "confidence": prediction["confidence"],
+            "reasoning": "Dự đoán bằng TF-IDF + Logistic Regression đã huấn luyện cục bộ.",
+            "source": "TF-IDF + Logistic Regression (local)",
+            "scores": prediction["scores"],
+            "ollama_review": None,
+        }
+        if prediction["confidence"] < threshold:
+            try:
+                review = classify_intent(
+                    sentence,
+                    input_language=input_language,
+                    output_language=output_language,
+                    allowed_intents=model.intents,
+                    suggested_intent=prediction["intent"],
+                    suggested_confidence=prediction["confidence"],
+                )
+                result["ollama_review"] = {
+                    "intent": review.intent,
+                    "confidence": review.confidence,
+                    "reasoning": review.reasoning,
+                    "agrees": review.intent == prediction["intent"],
+                }
+            except Exception as error:
+                LOGGER.warning("Ollama confidence review failed: %s", error)
+                result["ollama_review"] = {"error": str(error)}
+        return result
+
+    # Ollama can be selected explicitly, and remains the fallback before the
+    # TF-IDF checkpoint has been trained.
     prediction = classify_intent(
         sentence,
         input_language=input_language,
@@ -94,7 +145,9 @@ def _parse_csv_sentences(content: str) -> list[str]:
 
 @app.get("/")
 def home():
-    return render_template("index.html", intents=INTENTS)
+    model = _load_intent_model()
+    intents = model.intents if model is not None else INTENTS
+    return render_template("index.html", intents=intents)
 
 
 @app.post("/api/classify")
