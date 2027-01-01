@@ -30,7 +30,7 @@ Cập nhật gần nhất: 24/11/2026
 ## Dọn dữ liệu
 
 - Đã xóa `data/dataset/example.csv` vì chỉ còn được nhắc trong hướng dẫn cũ.
-- Đã xóa `data/dataset/intents_augmented.csv` vì pipeline train/test không sử dụng; `generate_augmented_data.py` có thể tạo lại nếu cần.
+- Đã xóa `data/dataset/intents_augmented.csv` vì pipeline train/test không sử dụng; `scripts/data_generation/generate_augmented_data.py` có thể tạo lại nếu cần.
 - Giữ `intents.csv`, `intents_enhanced.csv` và `intents_addition.csv` làm dữ liệu nguồn/tra cứu. Pipeline hiện tại chỉ dùng `intents_8intent.csv`.
 - Không sửa nội dung CSV chuẩn.
 

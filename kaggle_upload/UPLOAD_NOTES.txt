@@ -1,0 +1,7 @@
+﻿Kaggle upload notes
+
+Upload project_bundle.zip as a private Kaggle Dataset, then attach it as notebook input.
+The archive includes source code, templates, model artifacts, datasets, and project docs.
+It intentionally excludes virtual environments, .env secrets, local chat history, logs, and git metadata.
+
+Kaggle notebooks can run the project code and inference, but Kaggle does not provide persistent public hosting for this Flask UI. Run the app from a notebook for backend work, or host the UI on a separate service.

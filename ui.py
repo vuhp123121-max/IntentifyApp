@@ -3,20 +3,27 @@
 from __future__ import annotations
 
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
 import re
 import tempfile
 import threading
+import logging
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
+from dotenv import load_dotenv
 
+from arbiter import classify_with_arbiter
 from llm_client import INTENTS, classify_intent
+from pytorch_intent import PyTorchIntentPredictor
+from tfidf_intent import TfidfIntentClassifier
 
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env", override=False)
 HISTORY_PATH = ROOT / "history.json"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_HISTORY_ITEMS = 500
@@ -28,6 +35,29 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES + 1024 * 1024
 _history_lock = threading.Lock()
 _ocr_lock = threading.Lock()
 _ocr_engine = None
+_intent_model = None
+_pytorch_intent_model = None
+LOGGER = logging.getLogger(__name__)
+
+
+def _load_intent_model():
+    """Load the trained local TF-IDF model once per UI process."""
+    global _intent_model
+    if _intent_model is None:
+        model_path = ROOT / "model" / "intent_tfidf.joblib"
+        if model_path.exists():
+            _intent_model = TfidfIntentClassifier.load(model_path)
+    return _intent_model
+
+
+def _load_pytorch_intent_model():
+    """Load the trained PyTorch checkpoint once for the web process."""
+    global _pytorch_intent_model
+    if _pytorch_intent_model is None:
+        checkpoint = ROOT / "model" / "intent_classifier.pth"
+        if checkpoint.exists():
+            _pytorch_intent_model = PyTorchIntentPredictor(checkpoint)
+    return _pytorch_intent_model
 
 
 def _load_history() -> list[dict]:
@@ -56,7 +86,48 @@ def _language(value: str | None, default: str) -> str:
     return value if value in LANGUAGES else default
 
 
-def _classify(sentence: str, input_language: str, output_language: str) -> dict:
+def _classify(
+    sentence: str,
+    input_language: str,
+    output_language: str,
+    *,
+    force_ollama: bool = False,
+) -> dict:
+    backend = os.getenv("INTENT_BACKEND", "tfidf").strip().lower()
+    if not force_ollama and backend == "pytorch":
+        model = _load_pytorch_intent_model()
+        if model is not None:
+            threshold = float(os.getenv("PYTORCH_OLLAMA_THRESHOLD", "0.70"))
+            return classify_with_arbiter(
+                sentence,
+                input_language,
+                output_language,
+                model,
+                classify_intent,
+                threshold=threshold,
+                log_path=ROOT / "logs" / "arbiter.jsonl",
+            )
+        LOGGER.warning("PyTorch checkpoint missing; falling back to configured TF-IDF/Ollama backend.")
+
+    if not force_ollama and backend == "tfidf":
+        model = _load_intent_model()
+    else:
+        model = None
+    if model is not None and backend == "tfidf":
+        threshold = float(os.getenv("OLLAMA_REVIEW_THRESHOLD", "0.70"))
+        return classify_with_arbiter(
+            sentence,
+            input_language,
+            output_language,
+            model,
+            classify_intent,
+            threshold=threshold,
+            log_path=ROOT / "logs" / "arbiter.jsonl",
+            primary_name="TF-IDF + Logistic Regression",
+            primary_key="tfidf",
+        )
+
+    # Ollama can also be selected directly in .env with INTENT_BACKEND=ollama.
     prediction = classify_intent(
         sentence,
         input_language=input_language,
@@ -65,14 +136,19 @@ def _classify(sentence: str, input_language: str, output_language: str) -> dict:
     return {
         "sentence": sentence,
         "intent": prediction.intent,
-        "confidence": prediction.confidence,
+        "self_reported_confidence": prediction.self_reported_confidence,
         "reasoning": prediction.reasoning,
         "source": "Ollama (local)",
         "scores": [],
+        "status": prediction.status,
+        "error": prediction.error,
     }
 
 
-def _split_text_file(content: str) -> list[str]:
+def _split_text_file(content: str, whole_document: bool = False) -> list[str]:
+    if whole_document:
+        document = " ".join(line.strip() for line in content.splitlines() if line.strip())
+        return [document] if document else []
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n+", content) if part.strip()]
     if len(paragraphs) > 1:
         return [" ".join(line.strip() for line in part.splitlines() if line.strip()) for part in paragraphs]
@@ -92,9 +168,24 @@ def _parse_csv_sentences(content: str) -> list[str]:
     return [row[column].strip() for row in rows if len(row) > column and row[column].strip()]
 
 
+def _read_batch_upload(uploaded, whole_document: bool = False) -> list[str]:
+    """Decode and parse an uploaded TXT or CSV file for preview or batch use."""
+    suffix = Path(uploaded.filename).suffix.lower()
+    raw = uploaded.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise ValueError("Tệp vượt quá giới hạn 10 MB.")
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError("Tệp cần được lưu ở dạng UTF-8.") from error
+    return _parse_csv_sentences(content) if suffix == ".csv" else _split_text_file(content, whole_document)
+
+
 @app.get("/")
 def home():
-    return render_template("index.html", intents=INTENTS)
+    model = _load_intent_model()
+    intents = model.intents if model is not None else INTENTS
+    return render_template("index.html", intents=intents)
 
 
 @app.post("/api/classify")
@@ -107,7 +198,7 @@ def classify_route():
         result = _classify(
             sentence,
             _language(payload.get("input_language"), "English"),
-            _language(payload.get("output_language"), "English"),
+            _language(payload.get("output_language"), "Tiếng Việt"),
         )
     except Exception as error:
         return jsonify(error=str(error)), 502
@@ -118,18 +209,15 @@ def classify_route():
 @app.post("/api/batch")
 def batch_route():
     input_language = _language(request.form.get("input_language"), "English")
-    output_language = _language(request.form.get("output_language"), "English")
+    output_language = _language(request.form.get("output_language"), "Tiếng Việt")
     uploaded = request.files.get("file")
     if uploaded and uploaded.filename:
-        suffix = Path(uploaded.filename).suffix.lower()
-        raw = uploaded.read(MAX_UPLOAD_BYTES + 1)
-        if len(raw) > MAX_UPLOAD_BYTES:
-            return jsonify(error="Tệp vượt quá giới hạn 10 MB."), 413
         try:
-            content = raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            return jsonify(error="Tệp cần được lưu ở dạng UTF-8."), 400
-        sentences = _parse_csv_sentences(content) if suffix == ".csv" else _split_text_file(content)
+            whole_document = request.form.get("whole_document", "").strip().lower() in {"1", "true", "yes", "on"}
+            sentences = _read_batch_upload(uploaded, whole_document=whole_document)
+        except ValueError as error:
+            status = 413 if "10 MB" in str(error) else 400
+            return jsonify(error=str(error)), status
     else:
         payload = request.get_json(silent=True) or {}
         sentences = [line.strip() for line in str(payload.get("text", "")).splitlines() if line.strip()]
@@ -139,11 +227,45 @@ def batch_route():
     if not sentences:
         return jsonify(error="Không tìm thấy câu nào để phân loại."), 400
     try:
-        results = [_classify(sentence, input_language, output_language) for sentence in sentences]
+        # Keep each request independent, while letting Ollama process a small batch concurrently.
+        try:
+            workers = int(os.getenv("OLLAMA_BATCH_WORKERS", "2"))
+        except ValueError:
+            workers = 2
+        workers = min(4, max(1, workers))
+        unique_sentences = list(dict.fromkeys(sentences))
+
+        def classify_one(sentence: str) -> dict:
+            return _classify(
+                sentence,
+                input_language,
+                output_language,
+                force_ollama=True,
+            )
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            unique_results = list(executor.map(classify_one, unique_sentences))
+        result_by_sentence = dict(zip(unique_sentences, unique_results))
+        results = [result_by_sentence[sentence] for sentence in sentences]
     except Exception as error:
         return jsonify(error=str(error)), 502
     _record_history(results)
     return jsonify(results=results)
+
+
+@app.post("/api/batch/preview")
+def batch_preview_route():
+    """Return the parsed inputs so the browser can preview a selected file."""
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return jsonify(error="Chọn tệp TXT hoặc CSV để xem trước."), 400
+    try:
+        whole_document = request.form.get("whole_document", "").strip().lower() in {"1", "true", "yes", "on"}
+        sentences = _read_batch_upload(uploaded, whole_document=whole_document)
+    except ValueError as error:
+        status = 413 if "10 MB" in str(error) else 400
+        return jsonify(error=str(error)), status
+    return jsonify(filename=Path(uploaded.filename).name, count=len(sentences), sentences=sentences)
 
 
 @app.post("/api/ocr")

@@ -55,8 +55,8 @@ def main():
     # 1. Train model
     if not run_step(
         "TRAIN_MODEL",
-        [*PYTHON_COMMAND, "train_enhanced.py"],
-        "Huấn luyện mô hình 12 intent từ CSV chuẩn, giữ riêng các split validation và test.",
+        [*PYTHON_COMMAND, "train_tfidf.py"],
+        "Huấn luyện bộ phân loại TF-IDF + Logistic Regression cho UI local.",
     ):
         print("❌ Train thất bại, dừng!")
         sys.exit(1)
@@ -64,8 +64,8 @@ def main():
     # 2. Test model
     if not run_step(
         "TEST_MODEL",
-        [*PYTHON_COMMAND, "test.py", "--expanded", "--expanded-split", "test"],
-        "Đánh giá 2.500 câu intent mới chưa dùng trong huấn luyện.",
+        [*PYTHON_COMMAND, "test_tfidf.py"],
+        "Đánh giá bộ phân loại TF-IDF + Logistic Regression trên validation split.",
     ):
         print("❌ Đánh giá thất bại, dừng trước khi mở giao diện.")
         sys.exit(1)
