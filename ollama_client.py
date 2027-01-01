@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 DEFAULT_HOST = "http://localhost:11434"
-DEFAULT_MODEL = "qwen3:8b"
+DEFAULT_MODEL = "qwen3:1.7b"
 MAX_RETRIES = 2
 
 # This is the single source of truth for supported intent labels.
@@ -66,6 +66,8 @@ def request_json(
                     "format": schema,
                     "stream": False,
                     "think": False,
+                    # Keep the model loaded between requests to avoid repeated warm-up.
+                    "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "30m"),
                     "options": {"temperature": temperature},
                 },
                 timeout=timeout,

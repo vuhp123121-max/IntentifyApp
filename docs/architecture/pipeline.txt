@@ -1,0 +1,173 @@
+INTENTIFY — PIPELINE THỰC TẾ CỦA DỰ ÁN
+=====================================
+
+Tài liệu này mô tả luồng đang được triển khai trong code hiện tại. Dự án có hai luồng riêng:
+1. Luồng chạy ứng dụng: UI phân loại bằng Ollama cục bộ.
+2. Luồng học tập: PyTorch huấn luyện và đánh giá model riêng.
+
+UI hiện không dùng checkpoint PyTorch để phân loại. Vì vậy, huấn luyện lại PyTorch không làm thay đổi dự đoán của Ollama trong UI.
+
+
+A. LUỒNG CHẠY ỨNG DỤNG (UI + OLLAMA)
+------------------------------------
+
+Chuẩn bị một lần:
+  Cài Ollama
+       ↓
+  Tải model, hiện tại mặc định là qwen3:8b
+       ↓
+  Ollama cung cấp local API tại http://localhost:11434
+
+Khởi động:
+  Mở Ollama
+       ↓
+  Chạy từ thư mục dự án:
+  .venv311\Scripts\python.exe -X utf8 ui.py
+       ↓
+  ui.py mở ứng dụng Tkinter với các tab Analyze, Batch, History và Help
+
+Analyze:
+  Nhập câu/đoạn văn trực tiếp, hoặc tải file .txt
+       ↓
+  File .txt trong Analyze được gửi toàn bộ nội dung như một đầu vào
+  File .csv trong Analyze lấy câu đầu tiên; muốn phân tích nhiều câu thì dùng Batch
+       ↓
+  UI chạy phân loại trên worker thread để không khóa giao diện
+       ↓
+  IntentifyApp.classify_for_ui() gọi llm_client.classify_intent()
+       ↓
+  llm_client đọc tùy chọn từ .env:
+      OLLAMA_HOST (mặc định http://localhost:11434)
+      OLLAMA_MODEL (mặc định qwen3:8b)
+       ↓
+  Gửi nội dung đầy đủ tới Ollama /api/chat, kèm prompt và JSON schema
+       ↓
+  Ollama trả về:
+      intent, confidence, reasoning
+       ↓
+  Client kiểm tra intent và confidence rồi trả kết quả cho UI
+       ↓
+  UI hiển thị intent, phần trăm confidence và giải thích ngắn
+       ↓
+  Kết quả được thêm vào History và lưu vào history.json
+
+Batch:
+  Dán nhiều dòng hoặc tải file .txt/.csv
+       ↓
+  .txt: dòng hoặc đoạn văn được tách thành từng đầu vào
+  .csv: dùng cột sentence nếu có; nếu không, dùng cột đầu tiên
+       ↓
+  UI lần lượt gửi từng đầu vào tới cùng Ollama client
+       ↓
+  Hiển thị bảng kết quả; lưu History và có thể tải kết quả xuống CSV
+
+Các nhãn Ollama:
+  book_flight, book_hotel, cancel_order, check_weather,
+  get_directions, rent_car, travel_alert, out_of_scope
+
+Đây là phân loại bằng model ngôn ngữ chạy trên máy, không phải OpenAI API. Confidence do model ước lượng, không phải xác suất đã được hiệu chỉnh.
+
+History:
+  Kết quả Analyze và Batch được ghi vào history.json ở thư mục gốc dự án.
+  UI nạp file này khi khởi động để giữ lịch sử qua các lần mở app.
+  history.json được .gitignore bỏ qua vì có thể chứa văn bản người dùng nhập.
+
+
+B. LUỒNG HUẤN LUYỆN MODEL PYTORCH
+---------------------------------
+
+Dataset chuẩn:
+  data/dataset/intents_8intent.csv
+  Hiện có 4.962 câu thuộc 7 intent du lịch.
+  Các file backup, file staging và script tạo dữ liệu không được UI đọc khi chạy.
+
+Chạy huấn luyện nâng cao:
+  .venv311\Scripts\python.exe -X utf8 train_enhanced.py
+       ↓
+  Đọc CSV và kiểm tra hai cột sentence, intent
+       ↓
+  Tạo vocab từ đặc trưng câu và ánh xạ 7 intent sang số nguyên
+       ↓
+  Chia ngẫu nhiên 80% train / 20% validation (seed 42)
+       ↓
+  Mã hóa câu bằng model.sentence_features():
+      từ thường hóa + cặp từ liền kề (bigram), tối đa 256 đặc trưng
+       ↓
+  IntentClassifier trong model.py:
+      Embedding học được (32 chiều)
+      → mean pooling và max pooling
+      → ghép hai vector
+      → Linear layer tạo logits cho 7 intent
+       ↓
+  Huấn luyện 20 epochs với CrossEntropyLoss và Adam
+       ↓
+  Lưu model/intent_classifier.pth và model/vocab.json
+
+Lựa chọn huấn luyện cơ bản:
+  train.py đọc cùng CSV và ghi đè cùng checkpoint/vocab.
+  Cấu hình cơ bản: 5 epochs, batch size 8, learning rate 0.001.
+  train_all.py không gọi train.py; nó dùng train_enhanced.py.
+
+Đánh giá:
+  .venv311\Scripts\python.exe -X utf8 test.py
+      Mặc định đánh giá toàn bộ 4.962 dòng CSV.
+
+  .venv311\Scripts\python.exe -X utf8 test.py --validation
+      Chỉ đánh giá validation 20% (993 câu; seed/config phải tương thích lúc train).
+
+  .venv311\Scripts\python.exe -X utf8 test.py --full
+      Tương đương mặc định: đánh giá toàn bộ dataset.
+
+  Lần chạy toàn bộ gần nhất:
+      Đúng: 4.907 / 4.962
+      Sai: 55 / 4.962
+      Accuracy: 98,89%
+      Loss trung bình: 0,1320
+
+  Kết quả --full là điểm trên toàn dataset, không phải điểm tổng quát hóa trên dữ liệu mới.
+  test.py kiểm tra model PyTorch; nó không gọi Ollama và không kiểm tra dự đoán của UI.
+
+
+C. LỆNH ĐIỀU PHỐI train_all.py
+------------------------------
+
+Chạy:
+  .venv311\Scripts\python.exe -X utf8 train_all.py
+
+train_all.py thực hiện theo thứ tự:
+  train_enhanced.py
+       ↓
+  test.py (toàn bộ dataset mặc định)
+       ↓
+  ui.py
+
+Script tạo dataset/augment là công cụ chuẩn bị dữ liệu riêng; chúng không tự chạy trong luồng mở UI.
+UI sau khi mở vẫn phân loại bằng Ollama, không tự động tải checkpoint PyTorch.
+
+Các công cụ chuẩn bị dữ liệu ngoại tuyến:
+  scripts/data_generation/generate_dataset.py tạo dữ liệu enhanced cho một phần intent.
+  scripts/data_generation/generate_addition_dataset.py tạo dữ liệu bổ sung cho các intent còn lại.
+  scripts/data_generation/generate_augmented_data.py có thể augment/merge CSV theo cấu hình trong script.
+  scripts/data_generation/expand_intents.py tạo file staging; chỉ thay CSV chuẩn khi chạy chế độ --merge.
+Các script này không tự chạy trong train_all.py, test.py hoặc UI. CSV chuẩn chỉ đổi khi người dùng chủ động chạy script tương ứng.
+
+
+D. SƠ ĐỒ TÓM TẮT
+-----------------
+
+Người dùng
+    │
+    ├── Analyze / Batch ──> ui.py ──> llm_client.py ──HTTP localhost──> Ollama
+    │                           │                                  │
+    │                           └──> History ──> history.json <────┘
+    │
+    └── Quản trị huấn luyện ──> train_enhanced.py ──> model.py
+                                   ↑                    │
+                                   │                    └──> checkpoint + vocab
+                     intents_8intent.csv                         │
+                                   └──────── test.py <───────────┘
+
+Giới hạn hiện tại:
+  - Không có pipeline nhận diện giọng nói trong ứng dụng.
+  - Không có bước embedding sentence-transformers, TF-IDF hay kNN trong luồng UI hiện tại.
+  - Không có kết nối OpenAI API trong luồng phân loại hiện tại.

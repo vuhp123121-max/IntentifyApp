@@ -1,7 +1,7 @@
 {
   "accuracy": 0.9986651092941765,
   "macro_f1": 0.9954184506881999,
-  "train_seconds": 2.350317799980985,
+  "train_seconds": 2.49223250002251,
   "train_count": 23969,
   "validation_count": 5993,
   "intents": [

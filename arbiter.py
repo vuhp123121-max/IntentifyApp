@@ -70,7 +70,14 @@ def classify_with_arbiter(
                 "status": review.status,
                 "error": review.error,
             }
-            if review.status == "ok" and review.intent in primary_model.intents:
+            # Keep a high-confidence local prediction when Ollama disagrees; the
+            # model's self-reported confidence is not calibrated enough to override it.
+            review_is_accepted = (
+                review.status == "ok"
+                and review.intent in primary_model.intents
+                and (primary["confidence"] < threshold or review.intent == primary["intent"])
+            )
+            if review_is_accepted:
                 result.update(
                     intent=review.intent,
                     self_reported_confidence=review.self_reported_confidence,

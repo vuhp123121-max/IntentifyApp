@@ -12,31 +12,36 @@ Dự án dùng **Python, Flask, scikit-learn, Ollama, PyTorch và RapidOCR**. M�
 
 ## 1. Cấu trúc dự án
 
-```
+Thư mục gốc giữ các lệnh chạy chính (`ui.py`, `train.py`, `test.py`) và module runtime, nên các lệnh hiện tại vẫn dùng được.
+
+```text
 Intentify/
-├── model.py              # Mô hình IntentClassifier (PyTorch)
-├── train_tfidf.py        # Huấn luyện model TF-IDF dùng mặc định trong UI
-├── train_enhanced.py     # Huấn luyện model PyTorch
-├── test_tfidf.py         # Đánh giá model TF-IDF
-├── test.py               # Đánh giá model PyTorch
-├── ui.py                 # Web server Flask và chọn backend
-├── arbiter.py            # Định tuyến model chính sang Ollama khi cần
-├── tfidf_intent.py       # TF-IDF + Logistic Regression
-├── pytorch_intent.py     # Nạp và dự đoán từ checkpoint PyTorch
-├── ollama_client.py      # Gọi Ollama, kiểm tra JSON và retry
-├── llm_client.py         # Prompt phân loại intent dùng Ollama client
-├── templates/index.html  # Giao diện web
-├── data/
-│   └── dataset/
-|   |-- intents_8intent.csv # Dataset chuẩn: 29.962 câu, 12 intent
-│       ├── intents.csv         # Dataset gốc nhỏ: 39 câu, 3 intent
-│       ├── intents_enhanced.csv # Nguồn dữ liệu trung gian
-│       └── intents_addition.csv # Nguồn bổ sung 4 intent du lịch
-├── model/
-│   ├── intent_classifier.pth  # Trọng số mô hình đã huấn luyện
-│   └── vocab.json         # Từ điển: từ → id (đã được huấn luyện)
-├── .venv311/             # Môi trường ảo Python 3.11 (có PyTorch)
-└── requirements.txt      # Danh sách thư viện
+|-- ui.py, train.py, test.py          # Flask UI and PyTorch entry points
+|-- train_all.py                      # TF-IDF training, evaluation, and UI pipeline
+|-- train_tfidf.py, train_enhanced.py # Model training pipelines
+|-- model.py                          # PyTorch architecture
+|-- arbiter.py, *_intent.py           # Classifiers and routing
+|-- llm_client.py, ollama_client.py   # Ollama prompt and client
+|-- data/dataset/                     # Source datasets (unchanged)
+|-- model/                            # Trained checkpoints and vectorizer
+|-- templates/                        # Flask UI templates
+|-- tests/                            # Automated tests
+|-- scripts/
+|   |-- annotation/                   # Ollama labeling tools
+|   |-- data_generation/              # Dataset generation utilities
+|   |-- maintenance/                  # Maintenance utilities
+|   `-- reports/                      # DOCX report utilities
+|-- docs/
+|   |-- architecture/                 # Pipeline and technical documentation
+|   |-- history/                      # Project history
+|   |-- reports/                      # DOCX reports
+|   `-- testing/                      # Testing notes
+|-- logs/                             # Runtime and routing logs
+|-- kaggle_upload/                    # Kaggle release bundle
+|-- tools/                            # Other development tools
+|-- archive/legacy/                   # Preserved old backup and obsolete helper
+|-- AGENTS.md, README.md              # Project instructions and main guide
+`-- requirements.txt                  # Python dependencies
 ```
 
 ---
@@ -93,7 +98,7 @@ Dataset gốc không bị cập nhật bởi luồng này. Dòng do Ollama tạo
 
 ### Cách hệ thống vận hành
 
-1. Khởi động Ollama cục bộ và bảo đảm model trong `.env` đã được tải (mặc định `qwen3:8b`).
+1. Khởi động Ollama cục bộ và bảo đảm model trong `.env` đã được tải (mặc định `qwen3:1.7b`).
 2. Flask nạp model chính một lần: TF-IDF theo cấu hình hiện tại `INTENT_BACKEND=tfidf`.
 3. Với mỗi câu, UI lấy intent và confidence từ model chính. Mặc định Ollama được gọi khi confidence dưới `OLLAMA_REVIEW_THRESHOLD=0.70`, khi người dùng chọn tiếng Việt, hoặc câu có dấu hiệu nối nhiều ý.
 4. Ollama trả JSON theo schema. Client kiểm tra intent, confidence và giải thích; đầu ra lỗi được thử lại tối đa hai lần. Nếu vẫn lỗi, UI dùng kết quả model chính.
@@ -115,7 +120,7 @@ Mở `http://127.0.0.1:5000`. Để huấn luyện lại model mặc định và
 - **Python**: 3.11 (khuyên dùng môi trường ảo `.venv311`)
 - **PyTorch**: 2.14.1+cpu (hoặc bản mới hơn)
 - **Thư viện phụ**: `Flask`, `torch`, `torchvision`, `Pillow`, `rapidocr`, `onnxruntime`
-- **Ollama**: Cần chạy Ollama cục bộ và tải model cấu hình trong `.env` (mặc định `qwen3:8b`).
+- **Ollama**: Cần chạy Ollama cục bộ và tải model cấu hình trong `.env` (mặc định `qwen3:1.7b`).
 
 > Lưu ý: Thư viện `torch` chỉ cần bản CPU (không cần GPU) vì mô hình đã được huấn luyện và dự đoán trên CPU.
 
@@ -208,7 +213,7 @@ Dataset chuẩn hiện có khoảng 29.962 câu thuộc 12 intent. Đây là ngu
 
 ### 5.5 Dataset augmentation (tùy chọn)
 
-`generate_augmented_data.py` có thể tạo `data/dataset/intents_augmented.csv` khi cần thử nghiệm augmentation. File kết quả không được lưu trong dataset hiện tại và không được dùng bởi pipeline train/test đang hoạt động.
+`scripts/data_generation/generate_augmented_data.py` có thể tạo `data/dataset/intents_augmented.csv` khi cần thử nghiệm augmentation. File kết quả không được lưu trong dataset hiện tại và không được dùng bởi pipeline train/test đang hoạt động.
 
 ---
 
@@ -217,7 +222,7 @@ Dataset chuẩn hiện có khoảng 29.962 câu thuộc 12 intent. Đây là ngu
 pip install nlpaug nltk
 
 # Chạy script
-.venv311/Scripts/python.exe generate_augmented_data.py
+.venv311/Scripts/python.exe scripts/data_generation/generate_augmented_data.py
 ```
 
 ### Tham số chạy script
@@ -284,7 +289,7 @@ PyTorch là backend tùy chọn, được huấn luyện độc lập:
 Để xin nhãn Ollama cho câu mới, tạo `unlabeled_sentences.csv` có cột `sentence`, rồi chạy:
 
 ```powershell
-.\.venv311\Scripts\python.exe -X utf8 label_with_ollama.py
+.\.venv311\Scripts\python.exe -X utf8 scripts\annotation\label_with_ollama.py
 ```
 
 Kiểm tra và chấp nhận thủ công từng nhãn trong `data/annotations/intents_ollama_labeled.csv` bằng cách đặt `reviewed=true`. Cả hai script train chỉ nhận dòng đã duyệt, nhãn hợp lệ và câu không trùng dữ liệu nguồn; file dataset gốc được giữ nguyên.
@@ -357,10 +362,10 @@ Confidence của model chính chỉ dùng làm một tín hiệu định tuyến
 2. Open PowerShell and download the default model:
 
 ```powershell
-ollama pull qwen3:8b
+ollama pull qwen3:1.7b
 ```
 
-3. Keep Ollama running and start the app as usual. If the computer has limited memory, download a smaller model and set its name in `.env`, for example `OLLAMA_MODEL=qwen3:4b`. The optional host setting is `OLLAMA_HOST=http://localhost:11434`.
+3. Keep Ollama running and start the app as usual. The app defaults to `qwen3:1.7b`; set `OLLAMA_MODEL` in `.env` only if you want another model. The optional host setting is `OLLAMA_HOST=http://localhost:11434`.
 
 ## 10. Ollama local model (`ollama_client.py`, `llm_client.py`)
 
@@ -368,7 +373,7 @@ Analyze and Batch use the trained TF-IDF + Logistic Regression checkpoint by def
 
 In Analyze, the full `.txt` content is classified as one request; in Batch, each sentence or paragraph is classified separately. Ollama receives only requests selected by the router unless direct mode is enabled. Training CSV files remain unchanged.
 
-Structured Ollama responses are centralized in `ollama_client.py`. Intent labels are validated against the repository's 12 supported labels; invalid JSON or labels are retried up to two times and then returned with `status="invalid"`. Qwen thinking is disabled for these structured requests. `self_reported_confidence` is the model's own uncalibrated estimate; it is shown for information only and is not used as the primary decision signal. Offline client tests can be run with `python -m unittest tests.test_ollama_client`.
+Structured Ollama responses are centralized in `ollama_client.py`. Intent labels are validated against the repository's 12 supported labels; invalid JSON or labels are retried up to two times and then returned with `status="invalid"`. Qwen thinking is disabled for these structured requests. The UI defaults to Vietnamese explanations; users can select English in the output-language dropdown. `self_reported_confidence` is the model's own uncalibrated estimate; it is shown for information only and is not used as the primary decision signal. Offline client tests can be run with `python -m unittest tests.test_ollama_client`.
 
 Train the UI's TF-IDF model with `.venv311\Scripts\python.exe -X utf8 train_tfidf.py`. Only rows marked `reviewed=true` in `data/annotations/intents_ollama_labeled.csv` are added to its training split; existing dataset rows are not changed, and duplicate or invalid Ollama results are skipped. The PyTorch model can be trained separately with `train_enhanced.py`. UI routing decisions are appended to `logs/arbiter.jsonl`.
 
@@ -414,7 +419,7 @@ SEED = 42
 
 ## 13. Lưu ý bảo mật
 
-- **Ollama settings**: Optional `OLLAMA_HOST` and `OLLAMA_MODEL` values can be set in `.env`; the defaults are `http://localhost:11434` and `qwen3:8b`. No API key is needed.
+- **Ollama settings**: Optional `OLLAMA_HOST` and `OLLAMA_MODEL` values can be set in `.env`; the defaults are `http://localhost:11434` and `qwen3:1.7b`. No API key is needed.
 - **Giữ nguyên cấu trúc `model/`**: Không chỉnh sửa trước khi kiểm tra (có thể gây mất tương thích).
 - **Có thể đọc cliff nhật ký**: Không vượt quá phạm vi được cho phép.
 
@@ -430,3 +435,27 @@ SEED = 42
 
 > **Project**: Intentify — travel-intent recognition using a local web UI, TF-IDF, Ollama and PyTorch.
 > **Maintained**: 2026-10-24
+
+
+
+
+
+## Evaluation on the UI's main dataset
+
+When the selected output language is Vietnamese, Qwen's explanation is translated with a second Ollama request. If translation fails, the app uses a short Vietnamese intent explanation. The latency figures below were measured before this translation step and exclude the extra request.
+
+The UI's main training file is `data/dataset/intents_8intent.csv`: 29,962 rows across 12 intents. It has no stored split column. The project's TF-IDF training and evaluation scripts create a stratified 80/20 split with `random_state=42`; the validation partition has 5,993 rows.
+
+| Evaluation | Rows | Accuracy | Macro-F1 | Mean time/request |
+| --- | ---: | ---: | ---: | ---: |
+| Saved TF-IDF model, full validation partition | 5,993 | 99.87% | 0.9954 | ? |
+| TF-IDF only, balanced sample 2 | 240 | 100.00% | 1.0000 | ? |
+| Qwen3 1.7B direct, previous prompt, sample 2 | 240 | 82.92% | 0.8159 | 1.41 s |
+| Qwen3 1.7B direct, expanded prompt, sample 2 | 240 | 87.50% | 0.8706 | 2.40 s |
+| UI pipeline with confidence guard, sample 2 | 240 | 99.58% | 0.9958 | 0.78 s |
+| TF-IDF only, fresh balanced sample 3 | 240 | 99.17% | 0.9917 | ? |
+| UI pipeline with confidence guard, fresh sample 3 | 240 | 97.50% | 0.9749 | 0.85 s |
+
+Each balanced sample contains 20 rows per intent from the validation partition. Sample 2 was used to inspect errors and tune the prompt and arbiter. Sample 3 is non-overlapping and was evaluated after those changes. On sample 3, the UI routed 118 of 240 requests to Ollama; the confidence guard kept high-confidence TF-IDF predictions when Ollama disagreed. The guard raised the UI pipeline from 92.50% to 99.58% on sample 2, while the fresh sample 3 result was 97.50%.
+
+These are local random-split results, not a separate natural-language gold benchmark. The near-perfect TF-IDF score may partly reflect related generated templates across the random split, even though there are no exact normalized sentence duplicates between train and validation. The expanded prompt improves direct Qwen results on the development sample but increases Qwen latency; the UI continues to use TF-IDF as its primary backend and calls Ollama for routed reviews.
